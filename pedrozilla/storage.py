@@ -6,10 +6,12 @@ Todo se guarda como JSON en el directorio de configuración del usuario:
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import time
 from collections import OrderedDict
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +56,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "privacy_insecure_geolocation": False,
     "privacy_local_remote_urls": False,
     "privacy_referrer_policy": "strict-origin-when-cross-origin",
+    "block_trackers": True,
     "check_updates": True,
     "last_update_check": 0,
     "last_update_prompt": "",
@@ -305,6 +308,40 @@ class History(QObject):
         self.changed.emit()
 
 
+class _BookmarkHTMLParser(HTMLParser):
+    """Extrae los enlaces de un archivo HTML de marcadores (formato Netscape).
+
+    Es el formato que exportan Firefox, Chrome y Edge, así que permite mover
+    marcadores entre Pedrozilla y el resto de navegadores.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.items: list[dict[str, str]] = []
+        self._href: str | None = None
+        self._text: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        if tag.lower() != "a":
+            return
+        href = (dict(attrs).get("href") or "").strip()
+        if href:
+            self._href = href
+            self._text = []
+
+    def handle_data(self, data: str) -> None:
+        if self._href is not None:
+            self._text.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() != "a" or self._href is None:
+            return
+        title = "".join(self._text).strip() or self._href
+        self.items.append({"title": title, "url": self._href})
+        self._href = None
+        self._text = []
+
+
 class Bookmarks(QObject):
     """Marcadores: lista plana de {title, url, added}.
 
@@ -394,6 +431,81 @@ class Bookmarks(QObject):
             return False
         return self.add(title, url)
 
+    # ------------------------------------------------- importar / exportar
+    def export_html(self, path: str | Path) -> int:
+        """Guarda los marcadores en HTML Netscape (compatible con otros navegadores)."""
+        path = Path(path)
+        lines = [
+            "<!DOCTYPE NETSCAPE-Bookmark-file-1>",
+            '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">',
+            "<TITLE>Marcadores de Pedrozilla</TITLE>",
+            "<H1>Marcadores de Pedrozilla</H1>",
+            "<DL><p>",
+        ]
+        for item in self._items:
+            title = html.escape(str(item.get("title", "")))
+            url = html.escape(str(item.get("url", "")), quote=True)
+            added = int(float(item.get("added") or 0))
+            lines.append(f'    <DT><A HREF="{url}" ADD_DATE="{added}">{title}</A>')
+        lines.append("</DL><p>")
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return len(self._items)
+
+    def export_json(self, path: str | Path) -> int:
+        """Guarda los marcadores en JSON (copia de seguridad exacta)."""
+        path = Path(path)
+        path.write_text(
+            json.dumps(self._items, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        return len(self._items)
+
+    def import_html(self, path: str | Path) -> int:
+        """Importa marcadores de un HTML Netscape y devuelve cuántos son nuevos."""
+        parser = _BookmarkHTMLParser()
+        try:
+            parser.feed(Path(path).read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            return 0
+        return self._merge(parser.items)
+
+    def import_json(self, path: str | Path) -> int:
+        """Importa marcadores de un JSON propio y devuelve cuántos son nuevos."""
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return 0
+        if isinstance(data, dict):
+            data = data.get("bookmarks") or data.get("items") or []
+        if not isinstance(data, list):
+            return 0
+        entries = [
+            {"title": str(item.get("title", "")), "url": str(item.get("url", ""))}
+            for item in data
+            if isinstance(item, dict) and item.get("url")
+        ]
+        return self._merge(entries)
+
+    def _merge(self, entries: list[dict[str, str]]) -> int:
+        """Añade entradas sin duplicar (por URL canónica) y persiste si hubo cambios."""
+        added = 0
+        for entry in entries:
+            url = (entry.get("url") or "").strip()
+            key = canonical_url(url)
+            if not key or key in self._keys:
+                continue
+            self._items.append(
+                {
+                    "title": (entry.get("title") or "").strip() or url,
+                    "url": url,
+                    "added": time.time(),
+                }
+            )
+            self._keys.add(key)
+            added += 1
+        if added:
+            self._persist()
+        return added
+
     def _persist(self) -> None:
         self._file.data = self._items
         self._file.save()
@@ -480,6 +592,8 @@ class Session(QObject):
         geometry: bytes | None,
         maximized: bool,
         groups: dict | None = None,
+        closed_tabs: list[dict[str, Any]] | None = None,
+        clean: bool = True,
     ) -> None:
         self._file.data = {
             "tabs": tabs,
@@ -487,8 +601,15 @@ class Session(QObject):
             "geometry": geometry.decode("latin-1") if geometry else None,
             "maximized": maximized,
             "groups": groups or {},
+            "closed_tabs": closed_tabs or [],
+            "clean": bool(clean),
         }
         self._file.save()
+
+    def was_unclean(self) -> bool:
+        """True si hay pestañas guardadas y la última salida no fue ordenada."""
+        data = self._file.data
+        return bool(data.get("tabs")) and data.get("clean") is False
 
     def geometry(self) -> bytes | None:
         raw = self._file.data.get("geometry")

@@ -5,14 +5,15 @@ from __future__ import annotations
 import shutil
 import sys
 import time
-from urllib.parse import quote
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote
 
 from PySide6.QtCore import (
     QCoreApplication,
-    QEvent,
     QEasingCurve,
+    QEvent,
+    QProcess,
     QPropertyAnimation,
     QSize,
     QStandardPaths,
@@ -21,7 +22,6 @@ from PySide6.QtCore import (
     QTimer,
     QUrl,
     Signal,
-    Slot,
 )
 from PySide6.QtGui import (
     QAction,
@@ -69,13 +69,14 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
-from .reader import picture_in_picture_script, reader_script
+from .blocker import TrackerInterceptor
 from .downloads import DownloadRow, DownloadsDialog, DownloadsManager
 from .extensions import ExtensionBridge, ExtensionsDialog, extension_manager
 from .icons import menu_icon
 from .menu import MenuEntry, ScrollableMenu
 from .newtab import new_tab_html
 from .newtab_bridge import NewTabBridge
+from .reader import picture_in_picture_script, reader_script
 from .storage import (
     SEARCH_ENGINES,
     Bookmarks,
@@ -261,12 +262,20 @@ class BrowserContext:
         self.downloads = DownloadsManager(settings)
         self.session = Session()
         self.windows: list[BrowserWindow] = []
-        self.closed_tabs: list[dict[str, str]] = []
+        # Las pestañas cerradas sobreviven al reinicio (máximo 20).
+        self.closed_tabs: list[dict[str, str]] = list(
+            self.session.data.get("closed_tabs") or []
+        )
         self.default_user_agent = ""
         self.chromium_version = "desconocida"
         self.persistent_profile: QWebEngineProfile | None = None
         # Puente de extensiones (gestor Qt + estado activo persistido).
         self.extensions: ExtensionBridge | None = None
+        # Bloqueo básico de anuncios/rastreadores (interceptor por perfil).
+        self.blocker = TrackerInterceptor(
+            enabled=bool(settings.get("block_trackers", True)),
+            user_file=config_dir() / "blocklist.txt",
+        )
         self._attached_profiles: set[int] = set()
         self._profiles: list[QWebEngineProfile] = []
 
@@ -413,6 +422,9 @@ class BrowserContext:
         if not any(existing is profile for existing in self._profiles):
             self._profiles.append(profile)
         self._install_referrer_script(profile)
+        profile.setUrlRequestInterceptor(self.blocker)
+        self.blocker.reload()
+        self.blocker.set_enabled(bool(self.settings.get("block_trackers", True)))
         if id(profile) not in self._attached_profiles:
             self.downloads.attach(profile)
             self._attached_profiles.add(id(profile))
@@ -429,7 +441,7 @@ class BrowserContext:
         incognito: bool = False,
         urls: list[str] | None = None,
         debug: bool = False,
-    ) -> "BrowserWindow":
+    ) -> BrowserWindow:
         profile = self.new_off_the_record_profile() if incognito else self.persistent_profile
         first_normal_window = not incognito and not any(
             not existing.incognito for existing in self.windows
@@ -446,7 +458,7 @@ class BrowserContext:
         window.raise_()
         return window
 
-    def forget_window(self, window: "BrowserWindow") -> None:
+    def forget_window(self, window: BrowserWindow) -> None:
         if window in self.windows:
             self.windows.remove(window)
 
@@ -507,6 +519,7 @@ class BrowserWindow(QMainWindow):
         self.setWindowIcon(brand_icon())
         self.resize(1280, 840)
         self.setMinimumSize(600, 420)
+        self.setAcceptDrops(True)
 
         self._build_toolbar()
         self._build_bookmarks_bar()
@@ -520,6 +533,29 @@ class BrowserWindow(QMainWindow):
         self.history.changed.connect(self._invalidate_completions)
         self.downloads.started.connect(self._on_download_started)
         self.downloads.updated.connect(lambda _download: self._refresh_downloads_button())
+
+        # Autoguardado de sesión: un cierre forzado o un cuelgue no deben
+        # dejar la sesión desactualizada. En privado no se guarda nada.
+        if not self.incognito:
+            self._session_timer = QTimer(self)
+            self._session_timer.setInterval(15_000)
+            self._session_timer.timeout.connect(self._autosave_session)
+            self._session_timer.start()
+
+    # ------------------------------------------------------- arrastrar y soltar
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 (API de Qt)
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # noqa: N802 (API de Qt)
+        urls = event.mimeData().urls() if event.mimeData().hasUrls() else []
+        if not urls:
+            return
+        for url in urls:
+            target = url.toString()
+            if target:
+                self.open_url(target, new_tab=True, background=True)
+        event.acceptProposedAction()
 
     # --------------------------------------------------------------- montaje
     def _build_central(self) -> None:
@@ -831,6 +867,7 @@ class BrowserWindow(QMainWindow):
         self._add_page_action(view_menu, "Ver código fuente", QWebEnginePage.WebAction.ViewSource, "Ctrl+U")
         self._add(view_menu, "DevTools", self.open_devtools, "Ctrl+Shift+I")
         view_menu.addSeparator()
+        self._add(view_menu, "Buscar pestaña", self.show_tab_switcher, "Ctrl+Shift+A")
         self._add(view_menu, "Modo lectura", self.toggle_reader_mode, "F9")
         self._add(view_menu, "Vista dividida", self.toggle_split_view, "Alt+V")
         self._add(view_menu, "Vídeo en ventana flotante (PiP)", self.toggle_picture_in_picture)
@@ -865,6 +902,7 @@ class BrowserWindow(QMainWindow):
         self._add(settings_menu, "Ajustes", self.show_settings, "Ctrl+,")
         self._add(settings_menu, "Extensiones", self.show_extensions, "Ctrl+Shift+E")
         self._add(settings_menu, "Privacidad y seguridad", self.show_privacy)
+        self._add(settings_menu, "Establecer como navegador predeterminado", self.set_default_browser)
         help_menu = self._menu("A&yuda")
         self._add(help_menu, "Buscar actualizaciones", self.check_updates)
         help_menu.addSeparator()
@@ -937,7 +975,24 @@ class BrowserWindow(QMainWindow):
         return view.page() if view is not None else None
 
     def open_initial_tabs(self, urls: list[str]) -> None:
-        targets, active = self._initial_targets(urls)
+        restore_crashed = False
+        if (
+            not urls
+            and not self.incognito
+            and self.settings.get("startup", "newtab") != "restore"
+            and self.context.session.was_unclean()
+        ):
+            answer = QMessageBox.question(
+                self,
+                "Restaurar sesión anterior",
+                "Pedrozilla no se cerró correctamente la última vez.\n"
+                "¿Quieres restaurar las pestañas que estaban abiertas?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            restore_crashed = answer == QMessageBox.StandardButton.Yes
+
+        targets, active = self._initial_targets(urls, force_restore=restore_crashed)
         if targets:
             for target in targets:
                 # Una entrada vacía en la sesión es una pestaña en blanco.
@@ -964,7 +1019,9 @@ class BrowserWindow(QMainWindow):
             self.showMaximized()
         self._on_tab_changed(self.tabs.currentIndex())
 
-    def _initial_targets(self, urls: list[str]) -> tuple[list[str], int]:
+    def _initial_targets(
+        self, urls: list[str], force_restore: bool = False
+    ) -> tuple[list[str], int]:
         """Decide qué pestañas abrir al arrancar y cuál queda activa.
 
         Una URL vacía significa "página de nueva pestaña".
@@ -976,7 +1033,7 @@ class BrowserWindow(QMainWindow):
         startup = self.settings.get("startup", "newtab")
         homepage = (self.settings.get("homepage") or "").strip()
 
-        if not self.incognito and startup == "restore":
+        if not self.incognito and (startup == "restore" or force_restore):
             entries = self.context.session.data.get("tabs", [])
             targets = [str(entry.get("url") or "") for entry in entries]
             if targets:
@@ -1057,7 +1114,7 @@ class BrowserWindow(QMainWindow):
         if getattr(view, "_pedrozilla_channel", None) is not None:
             return
         try:
-            bridge = NewTabBridge(self.context, view)
+            bridge = NewTabBridge(self.context, self, view)
             channel = QWebChannel(view.web_page)
             channel.registerObject("pedrozilla", bridge)
             view.web_page.setWebChannel(channel)
@@ -1081,6 +1138,24 @@ class BrowserWindow(QMainWindow):
         settings.setAttribute(attribute.ErrorPageEnabled, True)
         settings.setAttribute(attribute.AllowWindowActivationFromJavaScript, False)
         settings.setAttribute(attribute.FocusOnNavigationEnabled, False)
+        # Privacidad: estas opciones existen en Ajustes y antes solo se
+        # guardaban sin llegar al motor.
+        settings.setAttribute(
+            attribute.DnsPrefetchEnabled,
+            bool(self.settings.get("privacy_dns_prefetch", False)),
+        )
+        settings.setAttribute(
+            attribute.HyperlinkAuditingEnabled,
+            bool(self.settings.get("privacy_hyperlink_auditing", False)),
+        )
+        settings.setAttribute(
+            attribute.AllowGeolocationOnInsecureOrigins,
+            bool(self.settings.get("privacy_insecure_geolocation", False)),
+        )
+        settings.setAttribute(
+            attribute.LocalContentCanAccessRemoteUrls,
+            bool(self.settings.get("privacy_local_remote_urls", False)),
+        )
 
     def load_new_tab_page(self, view: WebView) -> None:
         self._ensure_new_tab_bridge(view)
@@ -2101,6 +2176,25 @@ class BrowserWindow(QMainWindow):
 
         HistoryDialog(self.history, self.open_url, self).exec()
 
+    def show_tab_switcher(self) -> None:
+        """Buscador rápido de pestañas abiertas (Ctrl+Shift+A)."""
+        from .dialogs import TabSwitcherDialog
+
+        entries = [
+            (self.tabs.tabText(index), self._tab_url(index), index)
+            for index in range(self.tabs.count())
+        ]
+        if not entries:
+            return
+        dialog = TabSwitcherDialog(entries, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            index = dialog.chosen_index()
+            if index >= 0 and index < self.tabs.count():
+                self.tabs.setCurrentIndex(index)
+                view = self.current_view()
+                if view is not None:
+                    view.setFocus()
+
     def open_url(self, url: str, new_tab: bool = False, background: bool = False) -> None:
         if self.open_internal_page(url):
             return
@@ -2244,11 +2338,56 @@ class BrowserWindow(QMainWindow):
         url = view.url_string() if view is not None else ""
         origin = QUrl(url).host() if url else ""
         cert_info = self._cert_errors.get(origin, "") if hasattr(self, "_cert_errors") else ""
-        PrivacyDialog(self.profile, self.settings, url, cert_info, self).exec()
+        PrivacyDialog(
+            self.profile,
+            self.settings,
+            url,
+            cert_info,
+            self,
+            on_change=lambda: self.apply_settings(reload_needed=True),
+        ).exec()
+
+    def set_default_browser(self) -> None:
+        """Marca Pedrozilla como navegador predeterminado cuando el SO lo permite."""
+        if sys.platform.startswith("linux"):
+            started = QProcess.startDetached(
+                "xdg-settings", ["set", "default-web-browser", "pedrozilla.desktop"]
+            )
+            if started:
+                QMessageBox.information(
+                    self,
+                    "Navegador predeterminado",
+                    "Pedrozilla se ha marcado como navegador predeterminado.\n\n"
+                    "Algunos entornos lo aplican solo si el archivo "
+                    "pedrozilla.desktop está instalado en el sistema.",
+                )
+            else:
+                QMessageBox.warning(
+                    self,
+                    "Navegador predeterminado",
+                    "No se pudo ejecutar xdg-settings. Instala Pedrozilla con el "
+                    "paquete .deb o ejecuta el instalador del .tar.gz.",
+                )
+        elif sys.platform.startswith("win"):
+            QMessageBox.information(
+                self,
+                "Navegador predeterminado",
+                "En Windows el instalador registra Pedrozilla. Para fijarlo, abre "
+                "Configuración → Aplicaciones → Aplicaciones predeterminadas y "
+                "elige Pedrozilla como navegador web.",
+            )
+        else:
+            QMessageBox.information(
+                self,
+                "Navegador predeterminado",
+                "Esta opción no está disponible en este sistema.",
+            )
 
     def apply_settings(self, reload_needed: bool = False) -> None:
         apply_theme(QApplication.instance(), self.settings.get("theme", "classic"))
         self.context.apply_privacy_scripts()
+        self.context.blocker.reload()
+        self.context.blocker.set_enabled(bool(self.settings.get("block_trackers", True)))
         self.ignore_certificate_errors = bool(self.settings.get("ignore_certificate_errors"))
         self.action_show_bookmarks.setChecked(bool(self.settings.get("show_bookmarks_bar")))
         if not self.incognito:
@@ -2263,10 +2402,10 @@ class BrowserWindow(QMainWindow):
             for view in self.views_in_tab(index):
                 self._apply_page_settings(view.page())
                 view.set_zoom(zoom)
-            if view.is_new_tab_page:
-                self.load_new_tab_page(view)
-            elif reload_needed:
-                view.reload()
+                if view.is_new_tab_page:
+                    self.load_new_tab_page(view)
+                elif reload_needed:
+                    view.reload()
         self._rebuild_bookmarks_bar()
 
     def clear_browsing_data(self) -> None:
@@ -2804,9 +2943,6 @@ class BrowserWindow(QMainWindow):
             last = 0.0
         if now - last < 24 * 3600:
             return
-        # Se marca el intento aunque falle la red: así no se repite la consulta
-        # en cada ventana o arranque del mismo día.
-        self.settings.set("last_update_check", now)
         self._run_update_check(silent=True)
 
     def check_updates(self) -> None:
@@ -2836,6 +2972,9 @@ class BrowserWindow(QMainWindow):
         self._update_checker = None
         if checker is not None:
             checker.deleteLater()
+        # Marca el intento (éxito o fallo) para no repetir en cada arranque.
+        if not self.incognito:
+            self.settings.set("last_update_check", time.time())
 
     def _on_update_available(self, version: str, url: str, notes: str) -> None:
         silent = self._update_check_silent
@@ -2906,7 +3045,7 @@ class BrowserWindow(QMainWindow):
         for window in list(self.context.windows):
             window.close()
 
-    def _save_session(self) -> None:
+    def _save_session(self, clean: bool = True) -> None:
         if self.incognito:
             return
         tabs = []
@@ -2935,7 +3074,19 @@ class BrowserWindow(QMainWindow):
             geometry=bytes(self.saveGeometry()),
             maximized=self.isMaximized(),
             groups=self.tab_groups,
+            closed_tabs=self.context.closed_tabs,
+            clean=clean,
         )
+
+    def _autosave_session(self) -> None:
+        """Guarda la sesión periódicamente marcándola como "no cerrada limpiamente"."""
+        if self.incognito:
+            return
+        normal = [window for window in self.context.windows if not window.incognito]
+        # Con varias ventanas solo autoguarda la activa para no pisar su estado.
+        if len(normal) > 1 and not self.isActiveWindow():
+            return
+        self._save_session(clean=False)
 
     def closeEvent(self, event) -> None:  # noqa: N802 (API de Qt)
         # El historial se escribe con retardo; al cerrar no debe perderse.

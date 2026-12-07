@@ -2,16 +2,25 @@
 # Construye los paquetes Linux: instalador portátil (.tar.gz) y .deb.
 #
 # Uso:
-#   ./packaging/linux/build.sh 1.1.3
+#   ./packaging/linux/build.sh [VERSION]
+#
+# Sin argumento se usa __version__ de pedrozilla/__init__.py.
 #
 # Requisitos: python3 con PyInstaller y PySide6, dpkg-deb, tar, gzip.
 set -euo pipefail
 
-VERSION="${1:?Uso: build.sh VERSION}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+PYTHON="${PYTHON:-python3}"
+
+if [ -n "${1:-}" ]; then
+  VERSION="$1"
+else
+  VERSION="$("$PYTHON" -c \
+    'import pathlib, re; print(re.search(r"__version__ = \"([^\"]+)\"", pathlib.Path("'"$ROOT"'/pedrozilla/__init__.py").read_text()).group(1))')"
+fi
+
 OUT="${OUT_DIR:-$ROOT/dist-linux}"
 BUILD="${BUILD_DIR:-/tmp/pedrozilla-linux-build}"
-PYTHON="${PYTHON:-python3}"
 
 rm -rf "$OUT" "$BUILD"
 mkdir -p "$OUT" "$BUILD"

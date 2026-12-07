@@ -5,17 +5,24 @@
 
 !include "MUI2.nsh"
 
+; crear_setup.bat pasa la versión con /DVERSION=x.y.z (leída de
+; pedrozilla/__init__.py). Compilar sin ella es un error para que nunca se
+; publique un instalador con una versión antigua.
+!ifndef VERSION
+  !error "Falta /DVERSION. Usa crear_setup.bat."
+!endif
+
 Name "Pedrozilla"
-OutFile "${__FILEDIR__}\..\dist\PedrozillaSetup-1.1.3.exe"
+OutFile "${__FILEDIR__}\..\dist\PedrozillaSetup-${VERSION}.exe"
 InstallDir "$LOCALAPPDATA\Pedrozilla"
 RequestExecutionLevel user
 Icon "${__FILEDIR__}\..\pedrozilla\pedrozilla.ico"
 UninstallIcon "${__FILEDIR__}\..\pedrozilla\pedrozilla.ico"
 
-VIProductVersion "1.1.3.0"
+VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "Pedrozilla"
-VIAddVersionKey "FileVersion" "1.1.3"
-VIAddVersionKey "ProductVersion" "1.1.3"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "Pedrozilla"
 VIAddVersionKey "LegalCopyright" "Pedrozilla (MIT)"
 VIAddVersionKey "FileDescription" "Instalador de Pedrozilla"
@@ -40,7 +47,7 @@ Section "Pedrozilla" SecMain
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Pedrozilla" "DisplayName" "Pedrozilla"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Pedrozilla" "DisplayVersion" "1.1.3"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Pedrozilla" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Pedrozilla" "Publisher" "Pedrozilla"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Pedrozilla" "UninstallString" "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Pedrozilla" "InstallLocation" "$INSTDIR"

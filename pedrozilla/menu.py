@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QKeyEvent, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -77,7 +77,8 @@ class ScrollableMenu(QMenu):
         tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         tree.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        tree.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        # Scroll oculto visualmente, pero funcional con rueda/teclado/trackpad.
+        tree.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         tree.setMouseTracking(True)
         tree.setColumnWidth(0, 270)
         tree.setColumnWidth(1, 90)
@@ -85,7 +86,9 @@ class ScrollableMenu(QMenu):
 
         screen = QApplication.primaryScreen()
         available = screen.availableGeometry().height() if screen else 900
-        tree.setMaximumHeight(max(300, min(560, int(available * 0.62))))
+        # Menú largo hacia abajo: aprovecha casi toda la pantalla, pero deja
+        # margen para no tocar los bordes del escritorio.
+        tree.setMaximumHeight(max(360, min(available - 80, int(available * 0.88))))
         self._apply_palette(tree)
 
         for entry in self.entries:
@@ -119,10 +122,8 @@ class ScrollableMenu(QMenu):
             }}
             QTreeWidget#PedrozillaMenuList::item:disabled {{ color: {mid}; }}
             QFrame#MenuSeparatorLine {{ color: {mid}; background: {mid}; }}
-            QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
-            QScrollBar::handle:vertical {{
-                background: {mid}; border-radius: 4px; min-height: 24px;
-            }}
+            QScrollBar:vertical {{ background: transparent; width: 0px; margin: 0px; }}
+            QScrollBar::handle:vertical {{ background: transparent; min-height: 0px; }}
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
             QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
                 height: 0; background: transparent;

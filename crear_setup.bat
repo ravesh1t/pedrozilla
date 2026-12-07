@@ -1,5 +1,6 @@
 @echo off
-rem Crea el instalador dist\PedrozillaSetup-1.1.3.exe (un solo archivo).
+rem Crea el instalador dist\PedrozillaSetup-<version>.exe (un solo archivo).
+rem La version se lee de pedrozilla\__init__.py.
 rem 1) Genera dist\Pedrozilla\ con crear_exe.bat (necesita Python una vez).
 rem 2) Lo empaqueta con NSIS (makensis en PATH o en %LOCALAPPDATA%\scoop).
 rem El instalador resultante NO necesita Python ni admin para usarse.
@@ -7,6 +8,15 @@ setlocal
 
 set "DIR=%~dp0"
 pushd "%DIR%" || exit /b 1
+
+rem Version única, definida en pedrozilla\__init__.py.
+set "VERSION="
+for /f "tokens=2 delims==" %%V in ('findstr /r /c:"^__version__ = " "pedrozilla\__init__.py"') do set "VERSION=%%~V"
+if not defined VERSION (
+    echo ERROR: no se pudo leer __version__ de pedrozilla\__init__.py
+    popd
+    exit /b 1
+)
 
 if not exist "dist\Pedrozilla\Pedrozilla.exe" (
     echo ==^> Generando dist\Pedrozilla
@@ -36,9 +46,9 @@ if not defined NSIS (
     exit /b 1
 )
 
-echo ==^> Creando instalador con "%NSIS%"
+echo ==^> Creando instalador %VERSION% con "%NSIS%"
 rem Ruta absoluta: con ruta relativa ${__FILEDIR__} resuelve mal y no encuentra el icono.
-"%NSIS%" "%DIR%installer\pedrozilla.nsi"
+"%NSIS%" /DVERSION=%VERSION% "%DIR%installer\pedrozilla.nsi"
 if errorlevel 1 (
     echo ERROR: fallo makensis.
     popd
@@ -46,6 +56,6 @@ if errorlevel 1 (
 )
 
 echo.
-echo Listo: "%DIR%dist\PedrozillaSetup-1.1.3.exe"
+echo Listo: "%DIR%dist\PedrozillaSetup-%VERSION%.exe"
 popd
 exit /b 0

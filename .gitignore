@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Entornos virtuales
+.venv/
+venv/
+
+# Artefactos de empaquetado
+build/
+dist/
+dist-linux/
+*.spec
+
+# Sistema
+.DS_Store
+Thumbs.db

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QTimer, Qt, QUrl
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QTimer, QUrl
 from PySide6.QtWebEngineCore import QWebEnginePermission
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -21,11 +22,11 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
-    QStackedWidget,
+    QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QStackedWidget,
     QTableView,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -261,6 +262,13 @@ class BookmarksDialog(_TableDialog):
         self.extra_actions.insertWidget(2, rename)
         self.extra_actions.insertWidget(3, remove)
 
+        import_button = QPushButton("Importar…")
+        import_button.clicked.connect(self._import)
+        export_button = QPushButton("Exportar…")
+        export_button.clicked.connect(self._export)
+        self.extra_actions.insertWidget(4, import_button)
+        self.extra_actions.insertWidget(5, export_button)
+
         self.refresh()
 
     def refresh(self) -> None:
@@ -292,6 +300,109 @@ class BookmarksDialog(_TableDialog):
         if url:
             self.bookmarks.remove(url)
             self.refresh()
+
+    def _import(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Importar marcadores",
+            "",
+            "Marcadores (*.html *.htm *.json);;Todos los archivos (*)",
+        )
+        if not path:
+            return
+        if path.lower().endswith(".json"):
+            added = self.bookmarks.import_json(path)
+        else:
+            added = self.bookmarks.import_html(path)
+        self.refresh()
+        QMessageBox.information(
+            self,
+            "Importar marcadores",
+            f"Se importaron {added} marcadores nuevos."
+            if added
+            else "No había marcadores nuevos que importar.",
+        )
+
+    def _export(self) -> None:
+        if not self.bookmarks.items():
+            QMessageBox.information(self, "Exportar marcadores", "No hay marcadores que exportar.")
+            return
+        path, selected = QFileDialog.getSaveFileName(
+            self,
+            "Exportar marcadores",
+            "marcadores-pedrozilla.html",
+            "Marcadores HTML (*.html);;JSON (*.json)",
+        )
+        if not path:
+            return
+        try:
+            if path.lower().endswith(".json") or selected.startswith("JSON"):
+                count = self.bookmarks.export_json(path)
+            else:
+                count = self.bookmarks.export_html(path)
+        except OSError as exc:
+            QMessageBox.warning(self, "Exportar marcadores", f"No se pudo guardar:\n{exc}")
+            return
+        QMessageBox.information(
+            self, "Exportar marcadores", f"Se exportaron {count} marcadores."
+        )
+
+
+class TabSwitcherDialog(QDialog):
+    """Buscador rápido de pestañas abiertas.
+
+    Cada entrada es ``(título, url, índice)``; el índice es la posición real en
+    el QTabWidget y se devuelve con :meth:`chosen_index`.
+    """
+
+    def __init__(
+        self,
+        tabs: list[tuple[str, str, int]],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Buscar pestaña")
+        self.resize(540, 420)
+        self._entries = list(tabs)
+        self._chosen = -1
+
+        layout = QVBoxLayout(self)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Escribe para filtrar por título o dirección…")
+        layout.addWidget(self.search)
+
+        self.list = QListWidget()
+        layout.addWidget(self.list, 1)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+        self.search.textChanged.connect(self._filter)
+        self.list.itemActivated.connect(lambda _item: self.accept())
+        self._filter("")
+        self.search.setFocus()
+
+    def _filter(self, text: str) -> None:
+        query = text.strip().lower()
+        self.list.clear()
+        for title, url, index in self._entries:
+            if query and query not in title.lower() and query not in url.lower():
+                continue
+            item = QListWidgetItem(f"{title}\n{url}")
+            item.setData(Qt.ItemDataRole.UserRole, index)
+            self.list.addItem(item)
+        if self.list.count():
+            self.list.setCurrentRow(0)
+
+    def chosen_index(self) -> int:
+        item = self.list.currentItem()
+        if item is None:
+            return -1
+        return int(item.data(Qt.ItemDataRole.UserRole))
 
 
 class SettingsDialog(QDialog):
@@ -548,6 +659,19 @@ class SettingsDialog(QDialog):
         self.ignore_certs.setChecked(bool(self.settings.get("ignore_certificate_errors")))
         form.addWidget(self.ignore_certs)
 
+        self.block_trackers = QCheckBox(
+            "Bloquear anuncios y rastreadores conocidos (lista básica)"
+        )
+        self.block_trackers.setChecked(bool(self.settings.get("block_trackers", True)))
+        form.addWidget(self.block_trackers)
+        tracker_hint = QLabel(
+            "Puedes añadir dominios propios en blocklist.txt dentro de la carpeta "
+            "de configuración de Pedrozilla."
+        )
+        tracker_hint.setObjectName("MutedHint")
+        tracker_hint.setWordWrap(True)
+        form.addWidget(tracker_hint)
+
         form.addWidget(QLabel("Política de referrer entre sitios"))
         self.referrer_policy = QComboBox()
         for label, value in (
@@ -695,6 +819,7 @@ class SettingsDialog(QDialog):
         self.user_agent.setText(DEFAULT_SETTINGS["user_agent"])
         self.javascript.setChecked(DEFAULT_SETTINGS["javascript"])
         self.ignore_certs.setChecked(DEFAULT_SETTINGS["ignore_certificate_errors"])
+        self.block_trackers.setChecked(DEFAULT_SETTINGS["block_trackers"])
         self.referrer_policy.setCurrentIndex(
             max(0, self.referrer_policy.findData(DEFAULT_SETTINGS["privacy_referrer_policy"]))
         )
@@ -719,6 +844,7 @@ class SettingsDialog(QDialog):
             "user_agent": self.user_agent.text().strip(),
             "javascript": self.javascript.isChecked(),
             "ignore_certificate_errors": self.ignore_certs.isChecked(),
+            "block_trackers": self.block_trackers.isChecked(),
             "privacy_referrer_policy": self.referrer_policy.currentData(),
             "privacy_dns_prefetch": self.dns_prefetch.isChecked(),
             "privacy_hyperlink_auditing": self.hyperlink_auditing.isChecked(),
@@ -742,8 +868,9 @@ ABOUT_KEYS = [
     ("Ctrl+F", "Buscar en la página"),
     ("Ctrl++ / Ctrl+- / Ctrl+0", "Zoom"),
     ("Ctrl+Shift+I", "Herramientas de desarrollo"),
-    ("Ctrl+Shift+P", "Imprimir / guardar como PDF"),
+    ("Ctrl+Shift+P", "Imprimir"),
     ("Ctrl+Shift+E", "Gestor de extensiones"),
+    ("Ctrl+Shift+A", "Buscar pestaña abierta"),
     ("Ctrl+,", "Preferencias"),
     ("F9", "Modo lectura"),
     ("Alt+V", "Vista dividida"),
@@ -814,10 +941,12 @@ class PrivacyDialog(QDialog):
         url: str,
         cert_info: str = "",
         parent: QWidget | None = None,
+        on_change: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self.profile = profile
         self.settings = settings
+        self._on_change = on_change
         self.url = url or ""
         self.setWindowTitle("Centro de privacidad")
         self.resize(580, 620)
@@ -987,6 +1116,10 @@ class PrivacyDialog(QDialog):
 
     def _toggle_javascript(self, checked: bool) -> None:
         self.settings.set("javascript", bool(checked))
+        # Aplicar de inmediato: el ajuste debe afectar a las pestañas abiertas
+        # (se recargan) y no solo a las páginas futuras.
+        if self._on_change is not None:
+            self._on_change()
 
     def _delete_session_cookies(self) -> None:
         self.profile.cookieStore().deleteSessionCookies()

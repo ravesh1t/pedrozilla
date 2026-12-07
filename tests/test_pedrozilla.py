@@ -66,6 +66,7 @@ class NewTabTests(unittest.TestCase):
             "active_workspace",
             "privacy_referrer_policy",
             "privacy_dns_prefetch",
+            "block_trackers",
         ):
             self.assertIn(key, DEFAULT_SETTINGS)
 
@@ -176,7 +177,6 @@ class GuiTests(unittest.TestCase):
         self.window._delete_group("test-group")
 
     def test_hidden_menubar_and_main_menu_actions(self) -> None:
-        from PySide6.QtGui import QAction
 
         from pedrozilla.icons import menu_icon
 
@@ -191,7 +191,7 @@ class GuiTests(unittest.TestCase):
         menu = self.window._build_main_menu()
         self.assertEqual(menu.objectName(), "PedrozillaMainMenu")
         self.assertGreaterEqual(menu.sizeHint().width(), 366)
-        self.assertLessEqual(menu.tree.maximumHeight(), 560)
+        self.assertGreaterEqual(menu.tree.maximumHeight(), 500)
         self.assertGreater(menu.tree.verticalScrollBar().maximum(), 0)
 
         entries = self.window._main_menu_entries()
@@ -251,6 +251,91 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.window.tabs.count(), 1)
         self.window.switch_workspace("test-b")
         self.assertEqual(self.window.tabs.count(), 2)
+
+    def test_tab_switcher_filters(self) -> None:
+        from pedrozilla.dialogs import TabSwitcherDialog
+
+        dialog = TabSwitcherDialog(
+            [
+                ("Documentación", "https://docs.example", 0),
+                ("Correo", "https://mail.example", 1),
+            ]
+        )
+        self.assertEqual(dialog.list.count(), 2)
+        dialog.search.setText("correo")
+        self.assertEqual(dialog.list.count(), 1)
+        self.assertEqual(dialog.chosen_index(), 1)
+
+
+
+class FeatureTests(unittest.TestCase):
+    """Persistencia y bloqueo, sin ventana."""
+
+    def test_bookmark_html_roundtrip(self) -> None:
+        from pedrozilla.storage import Bookmarks
+
+        old = os.environ.get("XDG_CONFIG_HOME")
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["XDG_CONFIG_HOME"] = tmp
+            try:
+                bookmarks = Bookmarks()
+                self.assertTrue(bookmarks.add("Ejemplo", "https://example.com"))
+                path = os.path.join(tmp, "export.html")
+                self.assertEqual(bookmarks.export_html(path), 1)
+                with open(path, encoding="utf-8") as handle:
+                    self.assertIn("https://example.com", handle.read())
+
+                fresh = Bookmarks()
+                self.assertTrue(fresh.contains("https://example.com"))
+                fresh.remove("https://example.com")
+                self.assertFalse(fresh.contains("https://example.com"))
+                self.assertEqual(fresh.import_html(path), 1)
+                self.assertTrue(fresh.contains("https://example.com"))
+            finally:
+                if old is None:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = old
+
+    def test_tracker_domain_matching(self) -> None:
+        from pedrozilla.blocker import host_matches
+
+        domains = {"doubleclick.net", "google-analytics.com"}
+        self.assertTrue(host_matches("ads.doubleclick.net", domains))
+        self.assertTrue(host_matches("www.google-analytics.com", domains))
+        self.assertFalse(host_matches("doubleclick.net.example.com", domains))
+        self.assertFalse(host_matches("example.com", domains))
+        self.assertFalse(host_matches("", domains))
+
+    def test_session_marks_unclean_exit(self) -> None:
+        from pedrozilla.storage import Session
+
+        old = os.environ.get("XDG_DATA_HOME")
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["XDG_DATA_HOME"] = tmp
+            try:
+                session = Session()
+                session.save(
+                    tabs=[{"url": "https://example.com"}],
+                    active=0,
+                    geometry=None,
+                    maximized=False,
+                    clean=False,
+                )
+                self.assertTrue(session.was_unclean())
+                session.save(
+                    tabs=[{"url": "https://example.com"}],
+                    active=0,
+                    geometry=None,
+                    maximized=False,
+                    clean=True,
+                )
+                self.assertFalse(session.was_unclean())
+            finally:
+                if old is None:
+                    os.environ.pop("XDG_DATA_HOME", None)
+                else:
+                    os.environ["XDG_DATA_HOME"] = old
 
 
 if __name__ == "__main__":

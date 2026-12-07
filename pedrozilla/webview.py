@@ -7,7 +7,7 @@ certificado y la página de nueva pestaña.
 
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 from PySide6.QtCore import QUrl, Signal
 from PySide6.QtWebEngineCore import (

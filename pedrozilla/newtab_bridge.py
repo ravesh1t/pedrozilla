@@ -15,12 +15,13 @@ from PySide6.QtCore import QObject, Slot
 class NewTabBridge(QObject):
     """Operaciones que la nueva pestaña puede pedirle al navegador."""
 
-    def __init__(self, context, parent: QObject | None = None) -> None:
+    def __init__(self, context, window=None, parent: QObject | None = None) -> None:
         # Con dueño, el puente vive exactamente lo que vive su pestaña. Antes no
         # tenía padre y la ventana sobrescribía la referencia al abrir otra
         # pestaña, dejando un QWebChannel apuntando a un objeto ya liberado.
         super().__init__(parent)
         self._context = context
+        self._window = window
 
     # -- accesos rápidos ----------------------------------------------------
     @Slot(str, str, result=bool)
@@ -70,6 +71,58 @@ class NewTabBridge(QObject):
             return False
         self._context.settings.set("newtab_prefs", prefs)
         return True
+
+    @Slot(result=str)
+    def getDashboard(self) -> str:
+        """Estado del tablero de la nueva pestaña (notas, recordatorios, etc.)."""
+        prefs = self._context.settings.get("newtab_prefs", {}) or {}
+        return json.dumps(prefs.get("dashboard", {}), ensure_ascii=False)
+
+    @Slot(str, result=bool)
+    def setDashboard(self, payload: str) -> bool:
+        """Guarda el tablero de la nueva pestaña en settings.json."""
+        try:
+            data = json.loads(payload or "{}")
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(data, dict):
+            return False
+        prefs = dict(self._context.settings.get("newtab_prefs", {}) or {})
+        prefs["dashboard"] = data
+        self._context.settings.set("newtab_prefs", prefs)
+        return True
+
+    @Slot(str)
+    def search(self, query: str) -> None:
+        window = self._window
+        if window is not None:
+            window.open_url(query, new_tab=False)
+
+    @Slot(str)
+    def openUrl(self, url: str) -> None:
+        window = self._window
+        if window is not None:
+            window.open_url(url, new_tab=False)
+
+    @Slot()
+    def openSettings(self) -> None:
+        window = self._window
+        if window is not None:
+            window.show_settings()
+
+    @Slot()
+    def openHistory(self) -> None:
+        window = self._window
+        if window is not None:
+            window.show_history()
+
+    @Slot()
+    def openWorkspaces(self) -> None:
+        window = self._window
+        if window is not None:
+            # Reutiliza el menú de espacios existente.
+            menu = window._workspace_menu()
+            menu.exec(window.mapToGlobal(window.rect().center()))
 
     # -- sugerencias --------------------------------------------------------
     @Slot(str, int, result="QStringList")

@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pedrozilla"
+dynamic = ["version"]
+description = "Navegador de escritorio basado en Chromium (Qt WebEngine)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "ravesh1t", email = "pedro.hostale@gmail.com" }]
+keywords = ["browser", "navegador", "chromium", "qt", "pyside6", "webengine"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Internet :: WWW/HTTP :: Browsers",
+]
+dependencies = ["PySide6>=6.6"]
+
+[project.urls]
+Homepage = "https://github.com/ravesh1t/pedrozilla"
+Releases = "https://github.com/ravesh1t/pedrozilla/releases"
+Issues = "https://github.com/ravesh1t/pedrozilla/issues"
+
+[project.gui-scripts]
+pedrozilla = "pedrozilla.main:main"
+
+[tool.setuptools]
+packages = ["pedrozilla", "pedrozilla.data"]
+
+[tool.setuptools.dynamic]
+version = { attr = "pedrozilla.__version__" }
+
+[tool.setuptools.package-data]
+pedrozilla = ["pedrozilla.ico", "instalar.*"]
+"pedrozilla.data" = ["*.js"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+extend-exclude = [".venv", "build", "dist", "dist-linux"]
+
+[tool.ruff.lint]
+# Conjunto conservador: errores reales, imports y modernizaciones seguras.
+# El formato se deja como está para no mezclar refactors con cambios de estilo.
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+# B008: las sobrecargas de modelos Qt usan QModelIndex() como valor por defecto.
+ignore = ["B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E402"]

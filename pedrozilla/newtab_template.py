@@ -95,7 +95,7 @@ main{width:min(960px,calc(100% - 36px));margin:25px auto 60px}
       <button data-work="Work">💼 Work</button><button data-work="Personal">🏡 Personal</button><button data-work="Study">📚 Study</button><button data-work="Create">＋ Nuevo espacio…</button>
     </div>
   </div>
-  <div class="searchbox"><span>⌕</span><input id="search" placeholder="Buscar marcadores..." autocomplete="off"></div>
+  <div class="searchbox"><span>⌕</span><input id="search" placeholder="Buscar en la web o filtrar accesos…" autocomplete="off"></div>
   <div class="tools">
     <button class="toolbtn optional" title="Deshacer" id="undoBtn">↶</button>
     <button class="toolbtn optional" title="Rehacer" id="redoBtn">↷</button>
@@ -151,6 +151,7 @@ window.pedrozilla = undefined;
 if (typeof qt !== 'undefined' && qt.webChannelTransport) {
   new QWebChannel(qt.webChannelTransport, function(channel){
     window.pedrozilla = channel.objects.pedrozilla;
+    try { hydrateFromBridge(); } catch(e) {}
   });
 }
 </script>
@@ -173,15 +174,40 @@ function load(){
     const saved = PZ.prefs && PZ.prefs["dashboard"];
     if (saved) return {...defaults,...(typeof saved === "string" ? JSON.parse(saved) : saved)};
   }catch(e){}
+  try{
+    const raw = localStorage.getItem("pedrozilla-dashboard");
+    if (raw) return {...defaults,...JSON.parse(raw)};
+  }catch(e){}
   return JSON.parse(JSON.stringify(defaults));
+}
+function hydrateFromBridge(){
+  if (!window.pedrozilla || !window.pedrozilla.getDashboard) return;
+  try{
+    window.pedrozilla.getDashboard(function(raw){
+      if (!raw) return;
+      try{
+        const data = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (data && typeof data === "object" && Object.keys(data).length){
+          state = {...defaults, ...data};
+          render();
+        }
+      }catch(e){}
+    });
+  }catch(e){}
 }
 function persist(){
   if (!PZ.prefs || typeof PZ.prefs !== "object") PZ.prefs = {};
   PZ.prefs["dashboard"] = JSON.stringify(state);
   if (window.pedrozilla && window.pedrozilla.setNewTabPrefs) {
-    try{ window.pedrozilla.setNewTabPrefs(JSON.stringify(PZ.prefs)); return; }catch(e){}
+    try{ window.pedrozilla.setNewTabPrefs(JSON.stringify(PZ.prefs)); }catch(e){}
   }
-  try{ localStorage.setItem("pedrozilla-newtab-prefs", JSON.stringify(PZ.prefs)); }catch(e){}
+  if (window.pedrozilla && window.pedrozilla.setDashboard) {
+    try{ window.pedrozilla.setDashboard(JSON.stringify(state)); return; }catch(e){}
+  }
+  try{
+    localStorage.setItem("pedrozilla-newtab-prefs", JSON.stringify(PZ.prefs));
+    localStorage.setItem("pedrozilla-dashboard", JSON.stringify(state));
+  }catch(e){}
 }
 function snapshot(){undoStack.push(JSON.stringify(state));if(undoStack.length>30)undoStack.shift();redoStack=[]}
 function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),1800)}
@@ -259,23 +285,32 @@ const createWork=document.createElement("button");
 createWork.dataset.work="create"; createWork.textContent="＋ Gestionar espacios…";
 $("#workOptions").append(createWork);
 $("#workBtn").onclick=()=>$("#workOptions").classList.toggle("open");
-document.querySelectorAll("[data-work]").forEach(b=>b.onclick=()=>{
-  toast("Cambia de espacio desde el menú de PedroZilla.");
-  $("#workOptions").classList.remove("open");
-});
+function bindWorkButtons(){
+  document.querySelectorAll("[data-work]").forEach(b=>b.onclick=()=>{
+    const val = b.dataset.work || "";
+    if ((val === "create" || val.toLowerCase()==="create") && window.pedrozilla && window.pedrozilla.openWorkspaces){
+      try{window.pedrozilla.openWorkspaces(); $("#workOptions").classList.remove("open"); return;}catch(e){}
+    }
+    toast("Cambia de espacio desde el menú de PedroZilla.");
+    $("#workOptions").classList.remove("open");
+  });
+}
+bindWorkButtons();
 document.addEventListener("click",e=>{if(!e.target.closest(".work-menu"))$("#workOptions").classList.remove("open")});
-$("#search").addEventListener("keydown",e=>{if(e.key==="Enter"){
-  const q=e.target.value.trim(); if(!q)return;
+function runSearch(q){
+  q=(q||"").trim(); if(!q) return;
   const looksLikeUrl=/^https?:\/\//i.test(q)||(/^[\w-]+(\.[\w-]+)+(\/.*)?$/i.test(q)&&!q.includes(" "));
   const target=looksLikeUrl?(/^https?:\/\//i.test(q)?q:"https://"+q):PZ.searchTemplate.replace("{query}",encodeURIComponent(q));
+  if (window.pedrozilla && window.pedrozilla.search) { try { window.pedrozilla.search(q); return; } catch(e) {} }
   location.href = target;
-}});
+}
+$("#search").addEventListener("keydown",e=>{if(e.key==="Enter"){ runSearch(e.target.value); }});
 $("#search").addEventListener("input",e=>{const q=e.target.value.toLowerCase();document.querySelectorAll(".link-item").forEach(el=>{el.style.display=!q||el.textContent.toLowerCase().includes(q)?"":"none"})});
 $("#undoBtn").onclick=()=>{if(!undoStack.length)return toast("Nada que deshacer");redoStack.push(JSON.stringify(state));state=JSON.parse(undoStack.pop());persist();render();toast("Cambio deshecho")};
 $("#redoBtn").onclick=()=>{if(!redoStack.length)return toast("Nada que rehacer");undoStack.push(JSON.stringify(state));state=JSON.parse(redoStack.pop());persist();render();toast("Cambio restaurado")};
-$("#historyBtn").onclick=()=>toast("El historial completo está disponible desde PedroZilla.");
-$("#shortcutsBtn").onclick=()=>toast("Consejo: escribe en el buscador y pulsa Enter.");
-$("#settingsBtn").onclick=()=>toast("Ajustes: menú Pedrozilla → HERRAMIENTAS → Ajustes");
+$("#historyBtn").onclick=()=>{ if(window.pedrozilla&&window.pedrozilla.openHistory){try{window.pedrozilla.openHistory();return;}catch(e){}} toast("El historial completo está disponible desde PedroZilla."); };
+$("#shortcutsBtn").onclick=()=>{ $("#search").focus(); toast("Escribe y pulsa Enter para buscar."); };
+$("#settingsBtn").onclick=()=>{ if(window.pedrozilla&&window.pedrozilla.openSettings){try{window.pedrozilla.openSettings();return;}catch(e){}} toast("Ajustes: menú Pedrozilla → HERRAMIENTAS → Ajustes"); };
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal();if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();$("#search").focus()}});
 </script>
 </body>
