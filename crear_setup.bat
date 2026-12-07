@@ -10,10 +10,24 @@ set "DIR=%~dp0"
 pushd "%DIR%" || exit /b 1
 
 rem Version única, definida en pedrozilla\__init__.py.
+rem También se puede pasar como primer argumento: crear_setup.bat 1.2.0
+rem Los delimitadores incluyen el espacio para que el token sea "1.2.0"
+rem (sin espacios ni comillas) y NSIS reciba /DVERSION=1.2.0 correctamente.
+set "VERSION=%~1"
+if defined VERSION goto version_ready
+
 set "VERSION="
-for /f "tokens=2 delims==" %%V in ('findstr /r /c:"^__version__ = " "pedrozilla\__init__.py"') do set "VERSION=%%~V"
+for /f "tokens=2 delims== " %%V in ('findstr /r /c:"^__version__ = " "pedrozilla\__init__.py"') do set "VERSION=%%~V"
 if not defined VERSION (
     echo ERROR: no se pudo leer __version__ de pedrozilla\__init__.py
+    popd
+    exit /b 1
+)
+
+:version_ready
+echo %VERSION%| findstr /r /c:"^[0-9][0-9]*[.][0-9][0-9]*[.][0-9][0-9]*$" >nul
+if errorlevel 1 (
+    echo ERROR: version no valida: "%VERSION%"
     popd
     exit /b 1
 )
@@ -48,7 +62,7 @@ if not defined NSIS (
 
 echo ==^> Creando instalador %VERSION% con "%NSIS%"
 rem Ruta absoluta: con ruta relativa ${__FILEDIR__} resuelve mal y no encuentra el icono.
-"%NSIS%" /DVERSION=%VERSION% "%DIR%installer\pedrozilla.nsi"
+"%NSIS%" "/DVERSION=%VERSION%" "%DIR%installer\pedrozilla.nsi"
 if errorlevel 1 (
     echo ERROR: fallo makensis.
     popd

@@ -69,7 +69,7 @@ jobs:
 
       - name: Crear instalador
         shell: cmd
-        run: crear_setup.bat
+        run: crear_setup.bat ${{ needs.version.outputs.value }}
 
       - name: Crear ZIP portátil
         shell: pwsh
