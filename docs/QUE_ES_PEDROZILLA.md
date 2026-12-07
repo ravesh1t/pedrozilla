@@ -27,6 +27,6 @@ Pedrozilla funciona en **LucaX OS**.
 Mención y agradecimiento al proyecto: [LucaX OS](https://github.com/LucaMac586/LucaX-OS) por la colaboración/compatibilidad.
 
 ## Estado del proyecto
-- Versión actual: `1.1.3` (definida en `pedrozilla/__init__.py`).
+- Versión actual: `1.2.0` (definida en `pedrozilla/__init__.py`).
 - Licencia: MIT.
 - Repositorio: https://github.com/ravesh1t/pedrozilla

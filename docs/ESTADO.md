@@ -2,7 +2,7 @@
 
 Documento vivo con lo implementado y lo que falta para que Pedrozilla sea un navegador ligero, privado y usable a diario.
 
-## Lo nuevo (esta tanda)
+## Lo nuevo (1.2.0)
 
 ### Rendimiento y privacidad
 - **Bloqueo básico de rastreadores** activado por defecto (`pedrozilla/blocker.py`): intercepta subrecursos conocidos (publicidad/analítica) sin tocar la navegación principal. La lista se puede ampliar con `blocklist.txt` en la carpeta de configuración (un dominio por línea).
