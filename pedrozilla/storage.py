@@ -17,6 +17,7 @@ from typing import Any
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from .tokens import DEFAULT_ACCENT
 from .utils import canonical_url
 
 APP_NAME = "Pedrozilla"
@@ -41,7 +42,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "ask_download_dir": False,
     "show_bookmarks_bar": True,
     "theme": "modern",  # modern | classic | dark | light
-    "accent": "#ff7a32",  # color de identidad Pedrozilla
+    "accent": DEFAULT_ACCENT,  # color de identidad Pedrozilla
     "newtab_prefs": {},  # preferencias de la página de nueva pestaña
     "workspaces": {},  # espacios de trabajo: nombre, color, pestañas y grupos
     "active_workspace": "personal",

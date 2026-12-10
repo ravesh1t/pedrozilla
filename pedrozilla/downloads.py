@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .tokens import active_theme, theme_tokens
 from .utils import color_for, human_size, initial_letter, truncate
 
 _STATE_TEXT = {
@@ -246,7 +247,8 @@ class DownloadRow(QFrame):
         self.icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.icon.setFixedSize(30, 30)
         self.icon.setStyleSheet(
-            f"background:{color_for(download.name)}; color:#202124;"
+            f"background:{color_for(download.name)};"
+            f"color:{theme_tokens(active_theme()).on_color_text};"
             "border-radius:15px; font-weight:600;"
         )
         layout.addWidget(self.icon)

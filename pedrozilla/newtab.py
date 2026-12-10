@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .newtab_template import TEMPLATE
 from .storage import SEARCH_ENGINES
+from .tokens import DEFAULT_ACCENT, css_vars
 
 
 def _load_qwebchannel_js() -> str:
@@ -60,7 +61,7 @@ def new_tab_html(
     bookmarks: list[dict] | None = None,
     shortcuts: list[dict] | None = None,
     history: list[dict] | None = None,
-    accent: str = "#ff7a32",
+    accent: str = DEFAULT_ACCENT,
     footer: str = "",
     brand: str = "Pedrozilla",
     newtab_prefs: dict | None = None,
@@ -120,9 +121,9 @@ def new_tab_html(
     }
 
     return (
-        TEMPLATE.replace("__QWEBCHANNEL_JS__", _QWEBCHANNEL_JS)
+        TEMPLATE.replace("__CSS_VARS__", css_vars(theme, accent))
+        .replace("__QWEBCHANNEL_JS__", _QWEBCHANNEL_JS)
         .replace("__CONFIG_JSON__", as_json(config))
         .replace("__BRAND__", html_module.escape(brand))
-        .replace("__ACCENT__", html_module.escape(accent or "#e58b36"))
         .replace("__WORKSPACE__", html_module.escape(active_name))
     )

@@ -1,8 +1,9 @@
-"""Iconos SVG en línea para el menú principal.
+"""Iconos SVG en línea de Pedrozilla.
 
 Se renderizan con QtSvg (incluido en PySide6), sin archivos externos ni
-dependencias nuevas. Todos comparten el mismo estilo: trazo de 24×24, esquinas
-redondeadas y color neutro que combina con los cuatro temas.
+dependencias nuevas. Todos comparten el estilo Lucide: lienzo 24×24, trazo
+1.75, esquinas y extremos redondeados y color recibido (normalmente el
+``currentColor`` del tema).
 """
 
 from __future__ import annotations
@@ -52,6 +53,18 @@ _PATHS = {
     "help": '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1 .7-1.5 1.2-1.5 2.5M12 17h.01"/>',
     "update": '<path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5M12 8v4l3 2"/>',
     "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>',
+    # Iconos del chrome (barra superior, barra lateral y tarjetas).
+    "lock": '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    "unlock": '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7-2"/>',
+    "star": '<path d="M12 4l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 17.4 6.8 20l1-5.8-4.3-4.1 5.9-.9z"/>',
+    "menu": '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    "panel-left": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+    "refresh": '<path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5"/>',
+    "chevron-left": '<path d="M15 6l-6 6 6 6"/>',
+    "chevron-right": '<path d="M9 6l6 6-6 6"/>',
+    "x": '<path d="M6 6l12 12M18 6L6 18"/>',
+    "search": '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M16 16l4 4"/>',
+    "alert": '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/>',
 }
 
 _BY_LABEL = {
@@ -109,21 +122,34 @@ _BY_LABEL = {
 
 _TEMPLATE = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
-    'stroke="{color}" stroke-width="1.7" stroke-linecap="round" '
+    'stroke="{color}" stroke-width="{stroke}" stroke-linecap="round" '
     'stroke-linejoin="round">{body}</svg>'
 )
 
+#: Tamaño y grosor únicos del set de iconos.
+ICON_SIZE = 18
+ICON_STROKE = 1.75
 
-@lru_cache(maxsize=128)
+
+@lru_cache(maxsize=256)
+def icon(name: str, color: str = "#6b7280", size: int = ICON_SIZE) -> QIcon:
+    """Icono Lucide por nombre, recoloreado y rasterizado al tamaño pedido."""
+    body = _PATHS.get(name, _PATHS["info"])
+    renderer = QSvgRenderer(
+        _TEMPLATE.format(color=color, stroke=ICON_STROKE, body=body).encode("utf-8")
+    )
+    image = QImage(size, size, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    renderer.render(painter)
+    painter.end()
+    return QIcon(QPixmap.fromImage(image))
+
+
+@lru_cache(maxsize=256)
 def menu_icon(label: str, color: str = "#6b7280") -> QIcon:
     """Devuelve el icono SVG asociado a una opción del menú principal."""
     key = label.replace("&", "").replace("…", "").strip()
     name = _BY_LABEL.get(key, key)
-    body = _PATHS.get(name, _PATHS["info"])
-    renderer = QSvgRenderer(_TEMPLATE.format(color=color, body=body).encode("utf-8"))
-    image = QImage(20, 20, QImage.Format.Format_ARGB32)
-    image.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(image)
-    renderer.render(painter)
-    painter.end()
-    return QIcon(QPixmap.fromImage(image))
+    return icon(name, color, ICON_SIZE)

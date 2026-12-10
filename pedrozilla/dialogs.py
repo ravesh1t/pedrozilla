@@ -730,7 +730,7 @@ class SettingsDialog(QDialog):
         self.theme.addItem("Clásico (Firefox 7)", "classic")
         self.theme.addItem("Oscuro", "dark")
         self.theme.addItem("Claro", "light")
-        theme_val = self.settings.get("theme") or "classic"
+        theme_val = self.settings.get("theme") or "modern"
         self.theme.setCurrentIndex(max(0, self.theme.findData(theme_val)))
         form.addWidget(self.theme)
 

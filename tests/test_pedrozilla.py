@@ -71,6 +71,58 @@ class NewTabTests(unittest.TestCase):
             self.assertIn(key, DEFAULT_SETTINGS)
 
 
+class DesignTokensTests(unittest.TestCase):
+    def test_all_themes_define_every_token(self) -> None:
+        from pedrozilla.tokens import THEMES, validate
+
+        self.assertEqual(validate(), [])
+        self.assertEqual(set(THEMES), {"modern", "dark", "light", "classic"})
+        for theme in THEMES:
+            from pedrozilla.tokens import css_vars
+
+            variables = css_vars(theme)
+            for key in (
+                "--bg:",
+                "--surface:",
+                "--surface-elevated:",
+                "--text:",
+                "--text-muted:",
+                "--border:",
+                "--accent:",
+                "--hover:",
+                "--selected:",
+                "--radius-md:",
+                "--space-2:",
+                "--shadow:",
+            ):
+                self.assertIn(key, variables)
+
+    def test_no_hardcoded_colors_outside_tokens(self) -> None:
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent.parent / "pedrozilla"
+        # `utils` solo guarda la paleta de identidad de los sitios (favicons) y
+        # `icons` el color de reserva si nadie pasa uno del tema.
+        allowed = {"tokens.py", "theme.py", "utils.py", "icons.py"}
+        offenders = []
+        for path in root.glob("*.py"):
+            if path.name in allowed:
+                continue
+            text = path.read_text(encoding="utf-8")
+            for match in re.findall(r"#[0-9a-fA-F]{6}\b", text):
+                offenders.append(f"{path.name}: {match}")
+        self.assertEqual(offenders, [])
+
+    def test_new_tab_follows_theme_tokens(self) -> None:
+        from pedrozilla.newtab import new_tab_html
+
+        dark = new_tab_html("https://d/?q={query}", "duckduckgo", theme="dark")
+        light = new_tab_html("https://d/?q={query}", "duckduckgo", theme="light")
+        self.assertIn("--bg:#17191d", dark)
+        self.assertIn("--bg:#eef1f5", light)
+        self.assertNotIn("--ink:", dark)
+
+
 class GuiTests(unittest.TestCase):
     """Pruebas que necesitan QApplication (offscreen en CI)."""
 
@@ -138,6 +190,25 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(
             dialog.referrer_policy.currentData(), DEFAULT_SETTINGS["privacy_referrer_policy"]
         )
+
+    def test_sidebar_mirrors_tabs_and_collapses(self) -> None:
+        self.window.sidebar.sync(self.window.tabs)
+        self.assertEqual(self.window.sidebar.list.count(), self.window.tabs.count())
+        self.window.sidebar.set_collapsed(True)
+        self.assertTrue(self.window.sidebar.is_collapsed)
+        self.assertLessEqual(self.window.sidebar.width(), 60)
+        self.window.sidebar.set_collapsed(False)
+        self.assertFalse(self.window.sidebar.is_collapsed)
+        self.assertGreaterEqual(self.window.sidebar.width(), 200)
+
+    def test_sidebar_close_and_new_tab(self) -> None:
+        before = self.window.tabs.count()
+        self.window.new_tab(focus=False)
+        self.assertEqual(self.window.tabs.count(), before + 1)
+        self.window.sidebar.sync(self.window.tabs)
+        self.assertEqual(self.window.sidebar.list.count(), self.window.tabs.count())
+        self.window.close_tab(self.window.tabs.count() - 1)
+        self.assertEqual(self.window.tabs.count(), before)
 
     def test_privacy_dialog(self) -> None:
         from pedrozilla.dialogs import PrivacyDialog
@@ -207,6 +278,7 @@ class GuiTests(unittest.TestCase):
                 "MARCADORES",
                 "DESCARGAS",
                 "HERRAMIENTAS",
+                "AJUSTES",
                 "AYUDA",
             ],
         )
@@ -226,6 +298,53 @@ class GuiTests(unittest.TestCase):
         self.assertTrue(all(not action.icon().isNull() for action in actions))
         self.assertIn("Ctrl+T", [action.shortcut().toString() for action in actions])
         self.assertTrue(any(entry.kind == "submenu" for entry in entries))
+
+    def test_main_menu_rows_and_position(self) -> None:
+        from PySide6.QtCore import QPoint
+
+        from pedrozilla.menu import (
+            ACTION_ROLE,
+            ENTRY_ROLE,
+            ROW_HEIGHT,
+            SECTION_HEIGHT,
+            SEPARATOR_HEIGHT,
+            SHORTCUT_ROLE,
+        )
+
+        original = self.window.size()
+        self.window.resize(720, 540)
+        try:
+            menu = self.window._build_main_menu()
+            position = self.window._main_menu_position(menu)
+
+            button_right = self.window._menu_button.mapToGlobal(
+                self.window._menu_button.rect().bottomRight()
+            ).x()
+            window_top_left = self.window.mapToGlobal(QPoint(0, 0))
+            window_right = window_top_left.x() + self.window.width() - 1
+            window_bottom = window_top_left.y() + self.window.height() - 1
+
+            # Alineado al borde derecho del botón y dentro de la ventana.
+            self.assertLessEqual(abs(position.x() + menu.width() - 1 - button_right), 2)
+            self.assertGreaterEqual(position.x(), window_top_left.x())
+            self.assertLessEqual(position.x() + menu.width() - 1, window_right)
+            self.assertLessEqual(position.y() + menu.height() - 1, window_bottom)
+
+            for index in range(menu.tree.topLevelItemCount()):
+                item = menu.tree.topLevelItem(index)
+                kind = item.data(0, ENTRY_ROLE)
+                if kind == "section":
+                    self.assertEqual(item.sizeHint(0).height(), SECTION_HEIGHT)
+                elif kind == "separator":
+                    self.assertEqual(item.sizeHint(0).height(), SEPARATOR_HEIGHT)
+                elif kind == "action":
+                    self.assertEqual(item.sizeHint(0).height(), ROW_HEIGHT)
+                    action = item.data(0, ACTION_ROLE)
+                    shortcut = action.shortcut().toString() if action is not None else ""
+                    if shortcut:
+                        self.assertEqual(item.data(0, SHORTCUT_ROLE), shortcut)
+        finally:
+            self.window.resize(original)
 
     def test_workspaces_switch(self) -> None:
         # Instantáneas explícitas y un espacio "scratch": el resultado no

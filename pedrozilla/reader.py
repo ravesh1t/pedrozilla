@@ -47,13 +47,12 @@ _READER_JS = r"""
   }
   if (!best || cleanText(best).length < 220) { return "no-article"; }
 
-  var dark = "__PZ_THEME__" === "dark";
   var host = document.createElement("div");
   host.id = "__PZ_ID__";
   host.setAttribute("style",
     "position:fixed;inset:0;z-index:2147483647;overflow:auto;" +
-    "background:" + (dark ? "#15171c" : "#f7f5f0") + ";" +
-    "color:" + (dark ? "#e8e6e1" : "#202327") + ";" +
+    "background:__PZ_BG__;" +
+    "color:__PZ_TEXT__;" +
     "font-family:Georgia,'Times New Roman',serif;" +
     "font-size:" + "__PZ_SIZE__" + "px;line-height:1.75;padding:24px 16px 80px;"
   );
@@ -63,7 +62,7 @@ _READER_JS = r"""
     "position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;" +
     "align-items:center;gap:12px;max-width:" + "__PZ_WIDTH__" + "px;margin:0 auto 28px;" +
     "padding:10px 12px;border-radius:10px;" +
-    "background:" + (dark ? "#20242b" : "#ffffff") + ";" +
+    "background:__PZ_SURFACE__;border:1px solid __PZ_BORDER__;" +
     "font-family:system-ui,sans-serif;font-size:12px;"
   );
   var label = document.createElement("span");
@@ -74,7 +73,7 @@ _READER_JS = r"""
   close.textContent = "✕ Cerrar (Esc)";
   close.setAttribute("style",
     "flex:none;border:0;border-radius:8px;padding:7px 12px;cursor:pointer;" +
-    "background:#ef8b28;color:#ffffff;font:inherit;font-weight:600;"
+    "background:__PZ_ACCENT__;color:__PZ_ACCENT_TEXT__;font:inherit;font-weight:600;"
   );
   close.addEventListener("click", function(){ host.remove(); });
   bar.appendChild(label);
@@ -140,11 +139,21 @@ _PIP_JS = r"""
 """
 
 
-def reader_script(*, font_size: int = 19, width: int = 720, theme: str = "dark") -> str:
+def reader_script(
+    *, font_size: int = 19, width: int = 720, theme: str = "dark"
+) -> str:
     """Devuelve el JavaScript del modo lectura con la configuración aplicada."""
+    from .tokens import theme_tokens
+
+    tokens = theme_tokens(theme)
     return (
         _READER_JS.replace("__PZ_ID__", "pedrozilla-reader")
-        .replace("__PZ_THEME__", "dark" if theme == "dark" else "light")
+        .replace("__PZ_BG__", tokens.bg)
+        .replace("__PZ_TEXT__", tokens.text)
+        .replace("__PZ_SURFACE__", tokens.surface_elevated)
+        .replace("__PZ_BORDER__", tokens.border)
+        .replace("__PZ_ACCENT__", tokens.accent)
+        .replace("__PZ_ACCENT_TEXT__", tokens.accent_text)
         .replace("__PZ_SIZE__", str(int(font_size)))
         .replace("__PZ_WIDTH__", str(int(width)))
     )

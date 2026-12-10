@@ -59,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     # El historial se guarda con retardo; al salir, no se pierde lo pendiente.
     app.aboutToQuit.connect(history.flush)
 
-    apply_theme(app, settings.get("theme", "classic"))
+    apply_theme(app, settings.get("theme", "modern"))
 
     context = BrowserContext(settings, history, bookmarks)
     context.build_persistent_profile()

@@ -13,8 +13,11 @@ from PySide6.QtCore import (
     QCoreApplication,
     QEasingCurve,
     QEvent,
+    QPoint,
     QProcess,
     QPropertyAnimation,
+    QRect,
+    QRectF,
     QSize,
     QStandardPaths,
     QStringListModel,
@@ -31,8 +34,10 @@ from PySide6.QtGui import (
     QIcon,
     QKeySequence,
     QPainter,
+    QPainterPath,
     QPen,
     QPixmap,
+    QRegion,
 )
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import (
@@ -50,6 +55,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
+    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -72,11 +78,12 @@ from . import __version__
 from .blocker import TrackerInterceptor
 from .downloads import DownloadRow, DownloadsDialog, DownloadsManager
 from .extensions import ExtensionBridge, ExtensionsDialog, extension_manager
-from .icons import menu_icon
+from .icons import icon, menu_icon
 from .menu import MenuEntry, ScrollableMenu
 from .newtab import new_tab_html
 from .newtab_bridge import NewTabBridge
 from .reader import picture_in_picture_script, reader_script
+from .sidebar import TabSidebar
 from .storage import (
     SEARCH_ENGINES,
     Bookmarks,
@@ -87,6 +94,7 @@ from .storage import (
     config_dir,
     data_dir,
 )
+from .tokens import DEFAULT_ACCENT, active_theme, theme_tokens
 from .utils import (
     color_for,
     decorate_user_agent,
@@ -152,10 +160,11 @@ def brand_icon(size: int = 64) -> QIcon:
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setBrush(QColor("#8ab4f8"))
+    tokens = theme_tokens(active_theme())
+    painter.setBrush(QColor(tokens.accent))
     painter.setPen(Qt.PenStyle.NoPen)
     painter.drawEllipse(2, 2, size - 4, size - 4)
-    painter.setPen(QColor("#202124"))
+    painter.setPen(QColor(tokens.on_color_text))
     font = QFont()
     font.setPixelSize(int(size * 0.56))
     font.setBold(True)
@@ -178,7 +187,7 @@ def close_icon_path() -> str:
         pixmap.fill(Qt.GlobalColor.transparent)
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(QColor("#7a7a7a"))
+        pen = QPen(QColor(theme_tokens(active_theme()).text_muted))
         pen.setWidthF(1.6)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
@@ -207,7 +216,7 @@ def _draw_letter_icon(letter: str, color: str, size: int) -> QIcon:
     painter.setBrush(QColor(color))
     painter.setPen(Qt.PenStyle.NoPen)
     painter.drawEllipse(1, 1, size - 2, size - 2)
-    painter.setPen(QColor("#202124"))
+    painter.setPen(QColor(theme_tokens(active_theme()).on_color_text))
     font = QFont()
     font.setPixelSize(max(9, int(size * 0.55)))
     font.setBold(True)
@@ -542,6 +551,20 @@ class BrowserWindow(QMainWindow):
             self._session_timer.timeout.connect(self._autosave_session)
             self._session_timer.start()
 
+    # ---------------------------------------------------------------- geometría
+    def resizeEvent(self, event) -> None:  # noqa: N802 (API de Qt)
+        super().resizeEvent(event)
+        self._round_content_corners()
+
+    def _round_content_corners(self) -> None:
+        """Recorta el contenido web con el radio de la tarjeta."""
+        tabs = getattr(self, "tabs", None)
+        if tabs is None:
+            return
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(tabs.rect()), 12, 12)
+        tabs.setMask(QRegion(path.toFillPolygon().toPolygon()))
+
     # ------------------------------------------------------- arrastrar y soltar
     def dragEnterEvent(self, event) -> None:  # noqa: N802 (API de Qt)
         if event.mimeData().hasUrls():
@@ -564,49 +587,66 @@ class BrowserWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
+        # `QTabWidget` sigue siendo la fuente de verdad (grupos, split view,
+        # sesión y pruebas); su barra horizontal se oculta y la lista vertical
+        # de la barra lateral refleja el estado.
         self.tabs = QTabWidget()
+        self.tabs.setObjectName("MainTabs")
         self.tabs.setDocumentMode(True)
         self.tabs.setMovable(True)
         self.tabs.setTabsClosable(True)
         self.tabs.setElideMode(Qt.TextElideMode.ElideRight)
-        self.tabs.tabBar().setUsesScrollButtons(True)
+        self.tabs.tabBar().setUsesScrollButtons(False)
         self.tabs.tabBar().installEventFilter(self)
         self.tabs.tabBar().setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tabs.tabBar().customContextMenuRequested.connect(self._show_tab_menu)
+        self.tabs.tabBar().hide()
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(self._on_tab_changed)
+        self.tabs.installEventFilter(self)
 
-        # Estilo Firefox 7: la barra de pestañas vive fuera del QTabWidget,
-        # en su propia franja encima de la barra de navegación.
+        # Compatibilidad con código/tests antiguos que buscaban la franja.
         self.tab_strip = QWidget()
         self.tab_strip.setObjectName("TabStrip")
-        strip_layout = QHBoxLayout(self.tab_strip)
-        strip_layout.setContentsMargins(0, 0, 0, 0)
-        strip_layout.setSpacing(0)
-        # Que la barra ocupe solo lo que necesitan las pestañas: así el "+" queda
-        # justo a la derecha de la última, no pegado al borde de la ventana.
-        self.tabs.tabBar().setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
-        strip_layout.addWidget(self.tabs.tabBar())
+        self.tab_strip.setVisible(False)
 
-        self.new_tab_button = QToolButton()
-        self.new_tab_button.setObjectName("NewTabButton")
-        self.new_tab_button.setText("+")
-        self.new_tab_button.setToolTip("Nueva pestaña (Ctrl+T)")
-        self.new_tab_button.setAutoRaise(True)
-        self.new_tab_button.setFixedSize(34, 28)
-        self.new_tab_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.new_tab_button.clicked.connect(self.new_tab_focused)
-        strip_layout.addWidget(self.new_tab_button)
-        strip_layout.addStretch(1)
+        self.sidebar = TabSidebar()
+        self.sidebar.activated.connect(self._focus_tab)
+        self.sidebar.closeRequested.connect(self.close_tab)
+        self.sidebar.newTabRequested.connect(self.new_tab_focused)
+        self.sidebar.contextRequested.connect(self._show_sidebar_menu)
+        self.sidebar.moved.connect(self._move_tab)
+        self.sidebar.collapsedChanged.connect(
+            lambda _collapsed: QTimer.singleShot(0, self._round_content_corners)
+        )
+        self.new_tab_button = self.sidebar.new_button
+        shadow = QGraphicsDropShadowEffect(self.sidebar)
+        tokens = theme_tokens(active_theme())
+        shadow.setBlurRadius(tokens.shadow_blur)
+        shadow.setOffset(0, tokens.shadow_y / 2)
+        shadow.setColor(QColor(tokens.shadow_color))
+        self.sidebar.setGraphicsEffect(shadow)
 
-        layout.addWidget(self.tab_strip)
+        self.content_card = QFrame()
+        self.content_card.setObjectName("ContentCard")
+        card_layout = QVBoxLayout(self.content_card)
+        card_layout.setContentsMargins(0, 0, 0, 0)
+        card_layout.setSpacing(0)
+        card_layout.addWidget(self.tabs)
+
+        body = QWidget()
+        body.setObjectName("ContentHost")
+        body_layout = QHBoxLayout(body)
+        body_layout.setContentsMargins(8, 8, 8, 8)
+        body_layout.setSpacing(8)
+        body_layout.addWidget(self.sidebar)
+        body_layout.addWidget(self.content_card, 1)
 
         layout.addWidget(self.toolbar)
         layout.addWidget(self.bookmarks_bar)
+        layout.addWidget(body, 1)
 
-        layout.addWidget(self.tabs, 1)
-
-        # En Firefox 7 la barra de búsqueda en la página aparece abajo.
+        # La barra de búsqueda en la página y las descargas van abajo.
         self.find_bar = self._make_find_bar()
         layout.addWidget(self.find_bar)
 
@@ -693,17 +733,14 @@ class BrowserWindow(QMainWindow):
         self.toolbar.setMovable(False)
         self.toolbar.setIconSize(QSize(18, 18))
 
-        self.action_back = self._action("◀", "Atrás (Alt+←)", self.go_back)
-        self.action_forward = self._action("▶", "Adelante (Alt+→)", self.go_forward)
-        self.action_reload = self._action("⟳", "Recargar (Ctrl+R)", self.reload_or_stop)
-        self.action_home = self._action("⌂", "Página de inicio", self.go_home)
-        for action in (self.action_back, self.action_forward, self.action_reload, self.action_home):
-            self.toolbar.addWidget(self._toolbar_button(action))
-
-        self.security_label = QLabel("🔎")
-        self.security_label.setObjectName("SecurityIndicator")
-        self.security_label.setToolTip("Escribe una dirección o una búsqueda")
-        self.toolbar.addWidget(self.security_label)
+        self.action_back = self._action("", "Atrás (Alt+←)", self.go_back)
+        self.action_forward = self._action("", "Adelante (Alt+→)", self.go_forward)
+        self.action_reload = self._action("", "Recargar (Ctrl+R)", self.reload_or_stop)
+        self.action_home = self._action("", "Página de inicio", self.go_home)
+        for action in (self.action_back, self.action_forward, self.action_reload):
+            button = self._toolbar_button(action)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+            self.toolbar.addWidget(button)
 
         self.omnibox = QLineEdit()
         self.omnibox.setObjectName("Omnibox")
@@ -713,6 +750,12 @@ class BrowserWindow(QMainWindow):
         self.omnibox.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.omnibox.returnPressed.connect(self._navigate_from_omnibox)
         self.omnibox.installEventFilter(self)
+        self._security_action = self.omnibox.addAction(
+            icon("search", theme_tokens(active_theme()).text_muted),
+            QLineEdit.ActionPosition.LeadingPosition,
+        )
+        self._security_action.setToolTip("Escribe una dirección o una búsqueda")
+        self.toolbar.addWidget(self.omnibox)
 
         self._completion_base: list[tuple[str, str]] = []
         self._completion_targets: dict[str, str] = {}
@@ -725,26 +768,36 @@ class BrowserWindow(QMainWindow):
         self._completer.setMaxVisibleItems(10)
         self._completer.activated.connect(self._completion_chosen)
         self.omnibox.setCompleter(self._completer)
-        self.toolbar.addWidget(self.omnibox)
 
-        self.action_star = self._action("☆", "Guardar en marcadores (Ctrl+D)", self.toggle_bookmark)
+        # Inicio, marcador y descargas siguen disponibles desde el menú ☰ y
+        # sus atajos, pero la barra queda mínima.
+        self.action_star = self._action("", "Guardar en marcadores (Ctrl+D)", self.toggle_bookmark)
         self._star_button = self._toolbar_button(self.action_star)
-        self.toolbar.addWidget(self._star_button)
-
-        self.action_downloads = self._action("⭳", "Descargas (Ctrl+J)", self.show_downloads)
+        self.action_downloads = self._action("", "Descargas (Ctrl+J)", self.show_downloads)
         self._downloads_button = self._toolbar_button(self.action_downloads)
-        self.toolbar.addWidget(self._downloads_button)
 
         self.action_menu = self._action("☰", "Menú principal", self._show_main_menu)
         self._menu_button = self._toolbar_button(self.action_menu)
         self._menu_button.setObjectName("MenuButton")
-        self._menu_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self._menu_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         self._menu_button.setMinimumSize(QSize(48, 38))
-        font = self._menu_button.font()
-        font.setPointSize(font.pointSize() + 5)
-        font.setBold(True)
-        self._menu_button.setFont(font)
         self.toolbar.addWidget(self._menu_button)
+        self._apply_chrome_icons()
+
+    def _apply_chrome_icons(self, stopped: bool = False) -> None:
+        """Recolorea los iconos de la barra superior con el tema activo."""
+        tokens = theme_tokens(active_theme())
+        colour = tokens.text
+        self.action_back.setIcon(icon("chevron-left", colour))
+        self.action_forward.setIcon(icon("chevron-right", colour))
+        self.action_reload.setIcon(icon("x" if stopped else "refresh", colour))
+        self.action_home.setIcon(icon("home", colour))
+        self.action_star.setIcon(icon("star", colour))
+        self.action_downloads.setIcon(icon("download", colour))
+        self.action_menu.setIcon(icon("menu", colour))
+        self._security_action.setIcon(icon("search", tokens.text_muted))
+        if hasattr(self, "sidebar"):
+            self.sidebar.refresh_icons()
 
     def _action(self, text: str, tooltip: str, slot, shortcut: str | None = None) -> QAction:
         action = QAction(text, self)
@@ -1062,6 +1115,7 @@ class BrowserWindow(QMainWindow):
         index = self.tabs.insertTab(self._pinned_count(), view, "Nueva pestaña")
         if activate and not background:
             self.tabs.setCurrentIndex(index)
+        self._sync_sidebar()
 
         if url:
             view.load_input(url)
@@ -1168,7 +1222,7 @@ class BrowserWindow(QMainWindow):
             newtab_prefs=self.settings.get("newtab_prefs", {}),
             workspaces=self.workspaces,
             active_workspace=self.active_workspace,
-            accent=self.settings.get("accent", "#ff7a32"),
+            accent=self.settings.get("accent", DEFAULT_ACCENT),
             brand=BRAND,
             footer=(
                 "Ventana privada: no se guarda historial, cookies ni caché"
@@ -1221,6 +1275,7 @@ class BrowserWindow(QMainWindow):
         elif not pinned:
             self.tabs.tabBar().moveTab(index, self._pinned_count())
         self._refresh_group_titles()
+        self._sync_sidebar()
         self.statusBar().showMessage("Pestaña fijada" if pinned else "Pestaña desfijada", 2500)
 
     def toggle_mute_tab(self, index: int | None = None) -> None:
@@ -1290,6 +1345,7 @@ class BrowserWindow(QMainWindow):
                 if bar.isTabVisible(index):
                     self.tabs.setCurrentIndex(index)
                     break
+        self._sync_sidebar()
 
     def _group_submenu(self, parent: QMenu, index: int) -> QMenu:
         view = self.tabs.widget(index)
@@ -1596,6 +1652,7 @@ class BrowserWindow(QMainWindow):
             self.tabs.setCurrentIndex(index)
             self._active_view = keep
             self._sync_titles(keep)
+            self._sync_sidebar()
             self.statusBar().showMessage("Vista dividida desactivada", 2500)
             return
 
@@ -1616,6 +1673,7 @@ class BrowserWindow(QMainWindow):
         self._active_view = right
         self.load_new_tab_page(right)
         right.setFocus()
+        self._sync_sidebar()
         self.statusBar().showMessage("Vista dividida: dos páginas independientes", 3000)
 
     def _swap_split_views(self) -> None:
@@ -1669,6 +1727,7 @@ class BrowserWindow(QMainWindow):
                 del self.context.closed_tabs[:-20]
 
         self.tabs.removeTab(index)
+        self._sync_sidebar()
         # Cortamos los callbacks y la carga antes de soltar cada vista: así un
         # tab que se cierra deja de consumir CPU de inmediato en lugar de
         # esperar a que Qt procese el deleteLater.
@@ -1708,6 +1767,25 @@ class BrowserWindow(QMainWindow):
         if 0 <= index < self.tabs.count():
             self.tabs.setCurrentIndex(index)
 
+    def _sync_sidebar(self) -> None:
+        """Refleja el estado del ``QTabWidget`` en la barra lateral."""
+        sidebar = getattr(self, "sidebar", None)
+        if sidebar is not None:
+            sidebar.sync(self.tabs)
+
+    def _move_tab(self, start: int, target: int) -> None:
+        """Reordena pestañas arrastradas en la barra lateral."""
+        if not (0 <= start < self.tabs.count()):
+            self._sync_sidebar()
+            return
+        target = max(0, min(target, self.tabs.count() - 1))
+        pinned = self._pinned_count()
+        if start >= pinned >= target:
+            target = pinned
+        self.tabs.tabBar().moveTab(start, target)
+        self.tabs.setCurrentIndex(target)
+        self._sync_sidebar()
+
     def _tab_url(self, index: int) -> str:
         views = self.views_in_tab(index)
         for view in views:
@@ -1719,6 +1797,7 @@ class BrowserWindow(QMainWindow):
 
     # ------------------------------------------------- eventos de pestaña
     def _on_tab_changed(self, index: int) -> None:
+        self._sync_sidebar()
         view = self.current_view()
         if view is None:
             return
@@ -1747,7 +1826,8 @@ class BrowserWindow(QMainWindow):
         raw = (dom_title or "").strip() or view.title().strip()
         text = raw or host_of(view.url_string()) or "Nueva pestaña"
         self.tabs.setTabText(index, self._tab_prefix(view) + truncate(text, 26))
-        self.tabs.setTabToolTip(index, raw)
+        self.tabs.setTabToolTip(index, raw or text)
+        self._sync_sidebar()
         if view is self.current_view():
             self._update_window_title()
 
@@ -1778,6 +1858,7 @@ class BrowserWindow(QMainWindow):
         if icon.isNull():
             icon = _letter_icon(view.title() or host_of(view.url_string()), view.url_string())
         self.tabs.setTabIcon(index, icon)
+        self._sync_sidebar()
 
     def _on_load_started(self, view: WebView) -> None:
         view._loading = True
@@ -1786,7 +1867,9 @@ class BrowserWindow(QMainWindow):
             return
         self.progress.setVisible(True)
         self.progress.setValue(0)
-        self.action_reload.setText("✕")
+        self.action_reload.setIcon(
+            icon("x", theme_tokens(active_theme()).text)
+        )
         self.action_reload.setToolTip("Detener")
         self.statusBar().showMessage(f"Cargando {display_url(view.url_string())}…")
 
@@ -1805,7 +1888,9 @@ class BrowserWindow(QMainWindow):
                 self._refresh_title_from_document(view)
         if view is self.current_view():
             self.progress.setVisible(False)
-            self.action_reload.setText("⟳")
+            self.action_reload.setIcon(
+                icon("refresh", theme_tokens(active_theme()).text)
+            )
             self.action_reload.setToolTip("Recargar (Ctrl+R)")
             self.statusBar().showMessage("Listo" if ok else "No se pudo cargar la página", 5000)
             self._update_nav_actions(view)
@@ -1848,15 +1933,16 @@ class BrowserWindow(QMainWindow):
         url = "" if view.is_new_tab_page else view.url_string()
         if url == "about:blank":
             url = ""
+        tokens = theme_tokens(active_theme())
         if url.startswith("https://"):
-            self.security_label.setText("🔒")
-            self.security_label.setToolTip("Conexión segura (HTTPS)")
+            self._security_action.setIcon(icon("lock", tokens.text_muted))
+            self._security_action.setToolTip("Conexión segura (HTTPS)")
         elif url.startswith("http://"):
-            self.security_label.setText("⚠")
-            self.security_label.setToolTip("Conexión sin cifrar (HTTP)")
+            self._security_action.setIcon(icon("alert", tokens.danger))
+            self._security_action.setToolTip("Conexión sin cifrar (HTTP)")
         else:
-            self.security_label.setText("🔎")
-            self.security_label.setToolTip("Escribe una dirección o una búsqueda")
+            self._security_action.setIcon(icon("search", tokens.text_muted))
+            self._security_action.setToolTip("Escribe una dirección o una búsqueda")
         if self.omnibox.text() == url:
             return
         self.omnibox.setText(url)
@@ -1986,7 +2072,9 @@ class BrowserWindow(QMainWindow):
         if self.progress.isVisible():
             view.stop()
             self.progress.setVisible(False)
-            self.action_reload.setText("⟳")
+            self.action_reload.setIcon(
+                icon("refresh", theme_tokens(active_theme()).text)
+            )
             self.action_reload.setToolTip("Recargar (Ctrl+R)")
         elif view.is_new_tab_page:
             self.load_new_tab_page(view)
@@ -2085,7 +2173,8 @@ class BrowserWindow(QMainWindow):
     def _update_star(self, view: WebView) -> None:
         url = view.url_string()
         saved = bool(url) and not view.is_new_tab_page and self.bookmarks.contains(url)
-        self.action_star.setText("★" if saved else "☆")
+        tokens = theme_tokens(active_theme())
+        self.action_star.setIcon(icon("star", tokens.accent if saved else tokens.text))
         self.action_star.setToolTip(
             "Quitar de marcadores (Ctrl+D)" if saved else "Guardar en marcadores (Ctrl+D)"
         )
@@ -2229,7 +2318,10 @@ class BrowserWindow(QMainWindow):
 
     def _refresh_downloads_button(self) -> None:
         active = self.downloads.active_count()
-        self.action_downloads.setText(f"⭳ {active}" if active else "⭳")
+        tokens = theme_tokens(active_theme())
+        self.action_downloads.setIcon(
+            icon("download", tokens.accent if active else tokens.text)
+        )
         self.action_downloads.setToolTip(
             f"{active} descarga(s) en curso (Ctrl+J)" if active else "Descargas (Ctrl+J)"
         )
@@ -2279,7 +2371,7 @@ class BrowserWindow(QMainWindow):
         if view is None:
             self.statusBar().showMessage("Abre una página para usar el modo lectura", 3000)
             return
-        theme = "dark" if self.settings.get("theme", "modern") in ("modern", "dark") else "light"
+        theme = self.settings.get("theme", "modern")
         script = reader_script(
             font_size=int(self.settings.get("reader_font_size", 19)),
             width=int(self.settings.get("reader_width", 720)),
@@ -2384,7 +2476,9 @@ class BrowserWindow(QMainWindow):
             )
 
     def apply_settings(self, reload_needed: bool = False) -> None:
-        apply_theme(QApplication.instance(), self.settings.get("theme", "classic"))
+        apply_theme(QApplication.instance(), self.settings.get("theme", "modern"))
+        self._apply_chrome_icons()
+        self._sync_sidebar()
         self.context.apply_privacy_scripts()
         self.context.blocker.reload()
         self.context.blocker.set_enabled(bool(self.settings.get("block_trackers", True)))
@@ -2475,9 +2569,86 @@ class BrowserWindow(QMainWindow):
         except (RuntimeError, TypeError, AttributeError):
             menu.setWindowOpacity(1.0)
 
+    def _main_menu_position(self, menu: QMenu) -> QPoint:
+        """Coloca el menú bajo ☰, alineado a la derecha y dentro de la ventana.
+
+        Si no cabe debajo del botón intenta abrirse encima; en horizontal se
+        desplaza lo justo para no salirse del área visible.
+        """
+        button = self._menu_button
+        button_rect = button.rect()
+        below = button.mapToGlobal(button_rect.bottomLeft())
+        right = button.mapToGlobal(button_rect.bottomRight())
+        above = button.mapToGlobal(button_rect.topLeft())
+
+        margin = 6
+        gap = 4
+
+        screen = self.screen() or QApplication.primaryScreen()
+        screen_rect = (
+            screen.availableGeometry() if screen is not None else QRect(below, QSize(1024, 768))
+        )
+        window_rect = QRect(self.mapToGlobal(QPoint(0, 0)), self.size())
+        limits = window_rect.intersected(screen_rect)
+        if limits.isEmpty():
+            limits = screen_rect
+
+        # Hueco real por debajo y por encima del botón. Se prefiere abrir
+        # debajo; si no cabe, se prueba encima.
+        below_space = max(0, limits.bottom() - below.y() - gap - margin + 1)
+        above_space = max(0, above.y() - limits.top() - gap - margin + 1)
+        min_menu = 220
+        open_above = below_space < min_menu and above_space > below_space
+        target = above_space if open_above else below_space
+
+        # La lista se ajusta al hueco real (descontando el marco del menú)
+        # para que el desplegable nunca desborde la ventana.
+        tree = getattr(menu, "tree", None)
+        if tree is not None:
+            cap = max(90, min(tree.maximumHeight(), target - 14))
+            tree.setMaximumHeight(cap)
+            tree.updateGeometry()
+        menu.updateGeometry()
+        menu.ensurePolished()
+        menu.adjustSize()
+
+        # Qt puede recortar el menú al alto disponible de la pantalla. En ese
+        # caso se reduce también la lista para que no quede contenido cortado.
+        size = menu.size()
+        if tree is not None and size.height() > 0:
+            fit = max(90, size.height() - 2 * margin)
+            if tree.maximumHeight() > fit:
+                tree.setMaximumHeight(fit)
+                tree.updateGeometry()
+                menu.updateGeometry()
+                menu.adjustSize()
+                size = menu.size()
+
+        if size.isEmpty():
+            size = menu.sizeHint()
+        width = max(size.width(), menu.minimumSizeHint().width())
+        height = max(size.height(), menu.minimumSizeHint().height())
+
+        # Borde derecho del botón ☰, con un pequeño margen superior.
+        x = right.x() - width + 1
+        y = above.y() - height - gap if open_above else below.y() + gap
+
+        min_x = limits.left() + margin
+        max_x = limits.right() - width - margin + 1
+        x = min_x if max_x < min_x else max(min_x, min(x, max_x))
+
+        min_y = limits.top() + margin
+        max_y = limits.bottom() - height - margin + 1
+        if max_y < min_y:
+            y = min_y
+        else:
+            y = max(min_y, min(y, max_y))
+
+        return QPoint(x, y)
+
     def _exec_main_menu(self, menu: QMenu) -> None:
         self._fade_in_menu(menu)
-        menu.exec(self._menu_button.mapToGlobal(self._menu_button.rect().bottomLeft()))
+        menu.exec(self._main_menu_position(menu))
 
     def _show_main_menu(self) -> None:
         """Muestra el menú del botón naranja."""
@@ -2572,6 +2743,8 @@ class BrowserWindow(QMainWindow):
         section("HERRAMIENTAS")
         submenu("Espacios de trabajo", self._workspace_menu())
         add("Atajos", "Gestionar grupos", "SP_FileDialogDetailedView")
+
+        section("AJUSTES")
         add("Ajustes", "Extensiones", "SP_FileDialogContentsView")
         add("Ajustes", "Ajustes", "SP_ComputerIcon")
         add("Ajustes", "Privacidad y seguridad", "SP_MessageBoxInformation")
@@ -2588,7 +2761,14 @@ class BrowserWindow(QMainWindow):
 
     def _show_tab_menu(self, pos) -> None:
         bar = self.tabs.tabBar()
-        index = bar.tabAt(pos)
+        menu = self._build_tab_menu(bar.tabAt(pos))
+        menu.exec(bar.mapToGlobal(pos))
+
+    def _show_sidebar_menu(self, index: int, global_pos: QPoint) -> None:
+        menu = self._build_tab_menu(index)
+        menu.exec(global_pos)
+
+    def _build_tab_menu(self, index: int) -> QMenu:
         menu = QMenu(self)
         if index < 0:
             menu.addAction("Nueva pestaña", self.new_tab_focused)
@@ -2625,7 +2805,7 @@ class BrowserWindow(QMainWindow):
             menu.addAction("Cerrar", lambda: self.close_tab(index))
             menu.addAction("Cerrar las demás", lambda: self._close_other_tabs(index))
             menu.addAction("Cerrar las de la derecha", lambda: self._close_tabs_to_right(index))
-        menu.exec(bar.mapToGlobal(pos))
+        return menu
 
     def _reload_tab(self, index: int) -> None:
         for view in self.views_in_tab(index):
@@ -3141,6 +3321,8 @@ class BrowserWindow(QMainWindow):
                 if index >= 0:
                     self.close_tab(index)
                     return True
+        elif tabs is not None and obj is tabs and event.type() == QEvent.Type.Resize:
+            self._round_content_corners()
         return super().eventFilter(obj, event)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 (API de Qt)
