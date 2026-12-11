@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
-from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
 from .extensions import (
     ext_error,
@@ -532,7 +532,13 @@ class ExtensionStore(QObject):
         payload = bytes(reply.readAll().data())
         reply.deleteLater()
         self._reply = None
-        if error or (status and int(status) >= 400) or not payload:
+        # Ojo: los miembros de NetworkError son siempre «truthy» en PySide6,
+        # incluso NoError. Hay que comparar con NoError explícitamente.
+        if (
+            error != QNetworkReply.NetworkError.NoError
+            or (status and int(status) >= 400)
+            or not payload
+        ):
             self._busy = None
             self._stage = ""
             self._finish(

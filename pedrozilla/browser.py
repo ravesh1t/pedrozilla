@@ -108,8 +108,8 @@ from .storage import (
 from .store import ExtensionStore
 from .tokens import DEFAULT_ACCENT, active_theme, css_vars, theme_tokens
 from .utils import (
+    browser_user_agent,
     color_for,
-    decorate_user_agent,
     display_url,
     host_of,
     initial_letter,
@@ -455,7 +455,7 @@ class BrowserContext:
                 continue
 
     def configure_profile(self, profile: QWebEngineProfile) -> None:
-        user_agent = self.settings.get("user_agent") or decorate_user_agent(self.default_user_agent)
+        user_agent = self.settings.get("user_agent") or browser_user_agent(self.default_user_agent)
         if user_agent:
             profile.setHttpUserAgent(user_agent)
         if not any(existing is profile for existing in self._profiles):
@@ -2626,7 +2626,7 @@ class BrowserWindow(QMainWindow):
         self.ignore_certificate_errors = bool(self.settings.get("ignore_certificate_errors"))
         self.action_show_bookmarks.setChecked(bool(self.settings.get("show_bookmarks_bar")))
         if not self.incognito:
-            user_agent = self.settings.get("user_agent") or decorate_user_agent(
+            user_agent = self.settings.get("user_agent") or browser_user_agent(
                 self.context.default_user_agent
             )
             if user_agent:

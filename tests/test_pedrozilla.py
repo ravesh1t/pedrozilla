@@ -143,6 +143,22 @@ class InternalPagesTests(unittest.TestCase):
         self.assertNotIn("--bg:#17191d", light)
 
 
+class UserAgentTests(unittest.TestCase):
+    def test_real_engine_user_agent_is_kept(self) -> None:
+        from pedrozilla.utils import browser_user_agent
+
+        ua = (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) QtWebEngine/6.140.0 Chrome/140.0.0.0 "
+            "Safari/537.36"
+        )
+        # El token QtWebEngine hace el UA honesto: Google rechaza el disfraz
+        # de Chrome con «This browser or app may not be secure».
+        self.assertEqual(browser_user_agent(ua), ua)
+        self.assertIn("QtWebEngine/", browser_user_agent(ua))
+        self.assertEqual(browser_user_agent("  " + ua + "\n"), ua)
+
+
 class StoreCatalogTests(unittest.TestCase):
     def test_catalog_is_complete_and_unique(self) -> None:
         from pedrozilla.store import CATALOG, catalog_entry, public_catalog

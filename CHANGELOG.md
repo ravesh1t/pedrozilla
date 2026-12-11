@@ -50,6 +50,12 @@ local de extensiones open source.
 - El logotipo oficial sustituye a la letra «P» en la barra lateral de las
   páginas internas y en el avatar de la nueva pestaña, que ahora va sin borde y
   algo más grande.
+- La tienda ya instala las extensiones: la descarga correcta se confundía con
+  un error porque los estados de red de Qt son siempre verdaderos (incluido
+  «sin error») y hay que compararlos explícitamente.
+- **Inicio de sesión en Google**: el navegador deja de hacerse pasar por Chrome
+  y anuncia el UA real del motor (`QtWebEngine`), que Google sí admite. Antes
+  mostraba «This browser or app may not be secure».
 
 ## 1.2.0 — 2026-12-07
 

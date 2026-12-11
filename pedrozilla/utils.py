@@ -144,9 +144,15 @@ def human_size(num_bytes: float | int | None) -> str:
     return f"{size:.1f} TB"
 
 
-def decorate_user_agent(user_agent: str) -> str:
-    """Elimina el token QtWebEngine para que los sitios no sirvan páginas degradadas."""
-    return re.sub(r"\s*QtWebEngine/\S+", "", user_agent or "").strip()
+def browser_user_agent(user_agent: str) -> str:
+    """Devuelve el UA real del motor, sin hacerlo pasar por Chrome.
+
+    Antes se eliminaba el token ``QtWebEngine`` para aparentar ser Chrome, pero
+    Google rechaza ese disfraz con «This browser or app may not be secure»
+    (comprobado empíricamente). El UA honesto del motor —que sigue anunciando
+    Chrome y su versión— sí permite iniciar sesión en Google.
+    """
+    return (user_agent or "").strip()
 
 
 def initial_letter(text: str) -> str:
