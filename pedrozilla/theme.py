@@ -15,7 +15,6 @@ from PySide6.QtGui import QColor
 from .tokens import RADII, SPACING, css_vars, qss, theme_tokens  # noqa: F401
 
 __all__ = [
-    "SETTINGS_SIDEBAR_CSS",
     "css_vars",
     "settings_sidebar_css",
     "stylesheet",
@@ -97,10 +96,6 @@ QStatusBar {{
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {bar}, stop:1 {tab_deep});
 }}
 """
-
-
-# Compatibilidad: el nombre histórico sigue disponible.
-SETTINGS_SIDEBAR_CSS = settings_sidebar_css("modern")
 
 
 @lru_cache(maxsize=8)

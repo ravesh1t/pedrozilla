@@ -455,8 +455,8 @@ QToolButton:checked {
 QToolButton:disabled { color: ${text_muted}; }
 QToolButton#MenuButton {
     background: ${surface_elevated}; border: 1px solid ${border};
-    border-radius: ${radius_md}; padding: 7px 10px;
-    min-width: 48px; min-height: 38px; color: ${text};
+    border-radius: ${radius_sm}; padding: 4px 7px;
+    min-width: 34px; min-height: 30px; color: ${text};
 }
 QToolButton#MenuButton:hover { background: ${hover}; border-color: ${accent}; }
 QToolButton#MenuButton:pressed { background: ${button_pressed}; }

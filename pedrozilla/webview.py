@@ -78,6 +78,9 @@ class WebView(QWebEngineView):
         super().__init__(parent or window)
         self.window_ref = window
         self.is_new_tab_page = False
+        #: URL visible de una página interna (pedrozilla://settings, etc.).
+        self.internal_url = ""
+        self.internal_kind = ""
         self.zoom = 1.0
         # Navegación en curso: isLoading() de la página no es síncrono tras
         # setUrl(), así que lo seguimos nosotros para poder diferir acciones
@@ -85,7 +88,7 @@ class WebView(QWebEngineView):
         self.nav_pending = False
         # Conexiones que esta vista establece con la ventana. Se cortan al
         # cerrar la pestaña para que ningún callback mantenga viva una vista
-        # ya descartada (antes acababan acumulándose al abrir/cerrar pestañas).
+        # ya descartada y no se acumulen al abrir y cerrar pestañas.
         self._connections: list[tuple[object, object]] = []
 
         page = WebPage(profile, window=window, parent=self)
@@ -128,19 +131,31 @@ class WebView(QWebEngineView):
         return self.page()  # type: ignore[return-value]
 
     def url_string(self) -> str:
-        return self.url().toString()
+        return self.internal_url or self.url().toString()
 
     def load_input(self, url: str) -> None:
         """Carga una URL ya normalizada, tratando la página de nueva pestaña."""
         if not url:
             return
         self.is_new_tab_page = False
+        self.internal_url = ""
+        self.internal_kind = ""
         self.nav_pending = True  # loadStarted puede llegar tarde: lo marcamos ya.
         self.setUrl(QUrl(url))
 
     def load_html_page(self, html: str, base: str = "about:blank") -> None:
         self.is_new_tab_page = True
+        self.internal_url = ""
+        self.internal_kind = ""
         self.setHtml(html, QUrl(base))
+
+    def load_internal_page(self, html: str, url: str, kind: str = "") -> None:
+        """Carga una página local de Pedrozilla mostrando su URL propia."""
+        self.is_new_tab_page = False
+        self.internal_url = url
+        self.internal_kind = kind
+        self.nav_pending = True
+        self.setHtml(html, QUrl(url))
 
     def set_zoom(self, factor: float) -> None:
         self.zoom = max(0.25, min(5.0, factor))

@@ -8,50 +8,12 @@ from __future__ import annotations
 
 import html as html_module
 import json
-import sys
-from pathlib import Path
 
+from .branding import logo_data_uri
 from .newtab_template import TEMPLATE
 from .storage import SEARCH_ENGINES
 from .tokens import DEFAULT_ACCENT, css_vars
-
-
-def _load_qwebchannel_js() -> str:
-    """Carga qwebchannel.js tanto en modo normal como congelado (PyInstaller)."""
-    # Modo congelado por PyInstaller (onefile)
-    if getattr(sys, "frozen", False):
-        meipass = Path(sys._MEIPASS)
-        # Buscar en el layout usado con --add-data (pedrozilla\data)
-        candidates = [
-            meipass / "pedrozilla" / "data" / "qwebchannel.js",
-            meipass / "pedrozilla" / "qwebchannel.js",
-            meipass / "data" / "qwebchannel.js",
-            meipass / "qwebchannel.js",
-        ]
-        for p in candidates:
-            if p.exists():
-                return p.read_text(encoding="utf-8")
-    # Modo desarrollo
-    candidates = [
-        Path(__file__).with_name("data") / "qwebchannel.js",
-        Path(__file__).parent / "data" / "qwebchannel.js",
-    ]
-    for p in candidates:
-        if p.exists():
-            return p.read_text(encoding="utf-8")
-    # Fallback: cargar como paquete recurso
-    try:
-        import importlib.resources as res
-
-        if res.files("pedrozilla").joinpath("data", "qwebchannel.js").is_file():
-            return res.files("pedrozilla").joinpath("data", "qwebchannel.js").read_text(encoding="utf-8")
-    except Exception:
-        pass
-    return ""
-
-
-#: Cliente JS de Qt WebChannel, embebido para funcionar sin conexión (LGPL-3.0, Qt Company).
-_QWEBCHANNEL_JS = _load_qwebchannel_js()
+from .webchannel import QWEBCHANNEL_JS
 
 
 def new_tab_html(
@@ -122,8 +84,9 @@ def new_tab_html(
 
     return (
         TEMPLATE.replace("__CSS_VARS__", css_vars(theme, accent))
-        .replace("__QWEBCHANNEL_JS__", _QWEBCHANNEL_JS)
+        .replace("__QWEBCHANNEL_JS__", QWEBCHANNEL_JS)
         .replace("__CONFIG_JSON__", as_json(config))
         .replace("__BRAND__", html_module.escape(brand))
         .replace("__WORKSPACE__", html_module.escape(active_name))
+        .replace("__AVATAR__", logo_data_uri())
     )

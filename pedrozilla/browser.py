@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 import time
@@ -77,11 +78,21 @@ from PySide6.QtWidgets import (
 from . import __version__
 from .blocker import TrackerInterceptor
 from .downloads import DownloadRow, DownloadsDialog, DownloadsManager
-from .extensions import ExtensionBridge, ExtensionsDialog, extension_manager
+from .extensions import ExtensionBridge, extension_manager
 from .icons import icon, menu_icon
+from .internal_bridge import InternalBridge
+from .internal_pages import (
+    PAGE_TITLES,
+    PAGE_URLS,
+    kind_for_url,
+    profiles_html,
+    settings_html,
+    store_html,
+)
 from .menu import MenuEntry, ScrollableMenu
 from .newtab import new_tab_html
 from .newtab_bridge import NewTabBridge
+from .profiles import ProfileStore
 from .reader import picture_in_picture_script, reader_script
 from .sidebar import TabSidebar
 from .storage import (
@@ -94,7 +105,8 @@ from .storage import (
     config_dir,
     data_dir,
 )
-from .tokens import DEFAULT_ACCENT, active_theme, theme_tokens
+from .store import ExtensionStore
+from .tokens import DEFAULT_ACCENT, active_theme, css_vars, theme_tokens
 from .utils import (
     color_for,
     decorate_user_agent,
@@ -263,10 +275,22 @@ class SplitView(QWidget):
 class BrowserContext:
     """Estado compartido: ajustes, historial, marcadores, perfiles y ventanas."""
 
-    def __init__(self, settings: Settings, history: History, bookmarks: Bookmarks) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        history: History,
+        bookmarks: Bookmarks,
+        profile_id: str = "default",
+        profile_name: str = "Personal",
+    ) -> None:
         self.settings = settings
         self.history = history
         self.bookmarks = bookmarks
+        self.profile_id = profile_id
+        self.profile_name = profile_name
+        self.profile_storage_name = (
+            "pedrozilla" if profile_id == "default" else f"pedrozilla-{profile_id}"
+        )
         self.shortcuts = Shortcuts()
         self.downloads = DownloadsManager(settings)
         self.session = Session()
@@ -280,6 +304,10 @@ class BrowserContext:
         self.persistent_profile: QWebEngineProfile | None = None
         # Puente de extensiones (gestor Qt + estado activo persistido).
         self.extensions: ExtensionBridge | None = None
+        # Tienda local de extensiones (solo perfiles persistentes).
+        self.store: ExtensionStore | None = None
+        # Registro compartido de perfiles (crear, renombrar, borrar, abrir).
+        self.profile_store = ProfileStore()
         # Bloqueo básico de anuncios/rastreadores (interceptor por perfil).
         self.blocker = TrackerInterceptor(
             enabled=bool(settings.get("block_trackers", True)),
@@ -316,12 +344,12 @@ class BrowserContext:
         destino = (
             Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation))
             / "QtWebEngine"
-            / "pedrozilla"
+            / self.profile_storage_name
         )
 
-        # Migración única: los builds antiguos guardaban el perfil con datos del
+        # Migración única: la ubicación anterior guardaba el perfil con datos del
         # usuario (cookies, sesiones) en LOCALAPPDATA\pedrozilla\profile; se
-        # traslada a la ubicación nueva cuando esta aún no contiene datos (si el
+        # traslada a la ubicación actual cuando esta aún no contiene datos (si el
         # destino ya tiene un perfil real, jamás se pisa). Cookies/History marcan
         # un perfil "con datos"; un destino sin ellos es andamiaje (p. ej. de
         # pruebas) y se reemplaza. Solo en producción (org/app fijados): los
@@ -331,7 +359,8 @@ class BrowserContext:
         origen_datos = (origen / "Cookies").exists() or (origen / "History").exists()
         destino_datos = (destino / "Cookies").exists() or (destino / "History").exists()
         if (
-            QCoreApplication.organizationName()
+            self.profile_id == "default"
+            and QCoreApplication.organizationName()
             and QCoreApplication.applicationName()
             and origen_datos
             and not destino_datos
@@ -346,7 +375,7 @@ class BrowserContext:
                 # pero se deja constancia del fallo para poder diagnosticarlo.
                 print(f"[pedrozilla] no se pudo migrar el perfil antiguo: {exc}", file=sys.stderr)
 
-        profile = QWebEngineProfile("pedrozilla", QApplication.instance())
+        profile = QWebEngineProfile(self.profile_storage_name, QApplication.instance())
         profile.setCachePath(str(data_root / "cache"))
         profile.setPersistentCookiesPolicy(
             QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies
@@ -361,6 +390,7 @@ class BrowserContext:
         manager = extension_manager(profile)
         if manager is not None:
             self.extensions = ExtensionBridge(manager, self.settings)
+            self.store = ExtensionStore(manager)
             self.extensions.restore()
         return profile
 
@@ -498,8 +528,8 @@ class BrowserWindow(QMainWindow):
         self._update_checker = None
         self._update_check_silent = True
 
-        # Las QAction de la antigua barra de menús se conservan como objetos
-        # reales (atajos y conexiones intactos) pero sus menús no se muestran.
+        # Las QAction del menú principal se conservan como objetos reales
+        # (atajos y conexiones intactos) aunque sus menús no se muestren.
         self._legacy_actions: dict[tuple[str, str], QAction] = {}
         self._legacy_menus: dict[str, QMenu] = {}
 
@@ -604,11 +634,6 @@ class BrowserWindow(QMainWindow):
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.tabs.installEventFilter(self)
-
-        # Compatibilidad con código/tests antiguos que buscaban la franja.
-        self.tab_strip = QWidget()
-        self.tab_strip.setObjectName("TabStrip")
-        self.tab_strip.setVisible(False)
 
         self.sidebar = TabSidebar()
         self.sidebar.activated.connect(self._focus_tab)
@@ -780,7 +805,7 @@ class BrowserWindow(QMainWindow):
         self._menu_button = self._toolbar_button(self.action_menu)
         self._menu_button.setObjectName("MenuButton")
         self._menu_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-        self._menu_button.setMinimumSize(QSize(48, 38))
+        self._menu_button.setMinimumSize(QSize(36, 32))
         self.toolbar.addWidget(self._menu_button)
         self._apply_chrome_icons()
 
@@ -953,6 +978,7 @@ class BrowserWindow(QMainWindow):
         self._add(downloads_menu, "Abrir carpeta de descargas", self.open_downloads_folder)
         settings_menu = self._menu("&Ajustes")
         self._add(settings_menu, "Ajustes", self.show_settings, "Ctrl+,")
+        self._add(settings_menu, "Perfiles", self.show_profiles)
         self._add(settings_menu, "Extensiones", self.show_extensions, "Ctrl+Shift+E")
         self._add(settings_menu, "Privacidad y seguridad", self.show_privacy)
         self._add(settings_menu, "Establecer como navegador predeterminado", self.set_default_browser)
@@ -1118,7 +1144,11 @@ class BrowserWindow(QMainWindow):
         self._sync_sidebar()
 
         if url:
-            view.load_input(url)
+            kind = kind_for_url(url)
+            if kind:
+                self.load_internal_page(view, kind)
+            else:
+                view.load_input(url)
         elif load_newtab_page:
             self.load_new_tab_page(view)
 
@@ -1161,12 +1191,22 @@ class BrowserWindow(QMainWindow):
         )
         # El puente QWebChannel SOLO se crea para la página de nueva pestaña
         # (ver `_ensure_new_tab_bridge`). Las páginas web normales no lo
-        # necesitan y antes pagaban el coste de un canal por pestaña abierta.
+        # necesitan, así que no se abre un canal por pestaña.
 
     def _ensure_new_tab_bridge(self, view: WebView) -> None:
         """Crea, una sola vez por vista, el canal que usa la nueva pestaña."""
         if getattr(view, "_pedrozilla_channel", None) is not None:
             return
+        if getattr(view, "_internal_channel", None) is not None:
+            # La vista venía de una página interna: su canal registra otro
+            # objeto con el mismo nombre y la nueva pestaña no funcionaría.
+            try:
+                view.web_page.setWebChannel(None)
+            except RuntimeError:
+                pass
+            view._internal_channel.deleteLater()
+            view._internal_channel = None
+            view._internal_bridge = None
         try:
             bridge = NewTabBridge(self.context, self, view)
             channel = QWebChannel(view.web_page)
@@ -1174,6 +1214,28 @@ class BrowserWindow(QMainWindow):
             view.web_page.setWebChannel(channel)
             view._pedrozilla_bridge = bridge
             view._pedrozilla_channel = channel
+        except Exception:
+            pass
+
+    def _ensure_internal_bridge(self, view: WebView) -> None:
+        """Crea el canal de las páginas internas (ajustes, perfiles, tienda)."""
+        if getattr(view, "_internal_channel", None) is not None:
+            return
+        if getattr(view, "_pedrozilla_channel", None) is not None:
+            try:
+                view.web_page.setWebChannel(None)
+            except RuntimeError:
+                pass
+            view._pedrozilla_channel.deleteLater()
+            view._pedrozilla_channel = None
+            view._pedrozilla_bridge = None
+        try:
+            bridge = InternalBridge(self.context, self, view)
+            channel = QWebChannel(view.web_page)
+            channel.registerObject("pedrozilla", bridge)
+            view.web_page.setWebChannel(channel)
+            view._internal_bridge = bridge
+            view._internal_channel = channel
         except Exception:
             pass
 
@@ -1192,8 +1254,7 @@ class BrowserWindow(QMainWindow):
         settings.setAttribute(attribute.ErrorPageEnabled, True)
         settings.setAttribute(attribute.AllowWindowActivationFromJavaScript, False)
         settings.setAttribute(attribute.FocusOnNavigationEnabled, False)
-        # Privacidad: estas opciones existen en Ajustes y antes solo se
-        # guardaban sin llegar al motor.
+        # Privacidad: estas opciones de Ajustes deben aplicarse al motor.
         settings.setAttribute(
             attribute.DnsPrefetchEnabled,
             bool(self.settings.get("privacy_dns_prefetch", False)),
@@ -1231,6 +1292,78 @@ class BrowserWindow(QMainWindow):
             ),
         )
         view.load_html_page(html)
+
+    # ---------------------------------------------------------- páginas internas
+    def load_internal_page(self, view: WebView, kind: str) -> None:
+        """Carga una página local (``pedrozilla://…``) en una vista."""
+        if kind not in PAGE_URLS:
+            return
+        self._ensure_internal_bridge(view)
+        theme = self.settings.get("theme", "modern")
+        accent = self.settings.get("accent", DEFAULT_ACCENT)
+        if kind == "settings":
+            html = settings_html(
+                theme=theme,
+                accent=accent,
+                settings=self.settings,
+                version=__version__,
+                profile_name=self.context.profile_name,
+                incognito=self.incognito,
+            )
+        elif kind == "profiles":
+            html = profiles_html(
+                theme=theme,
+                accent=accent,
+                data=self.context.profile_store.as_dict(self.context.profile_id),
+                version=__version__,
+                profile_name=self.context.profile_name,
+            )
+        else:
+            html = store_html(
+                theme=theme,
+                accent=accent,
+                data={},
+                version=__version__,
+                profile_name=self.context.profile_name,
+                incognito=self.incognito,
+            )
+        view.load_internal_page(html, PAGE_URLS[kind], kind)
+
+    def open_internal_tab(self, kind: str) -> WebView | None:
+        """Abre una página interna en una pestaña nueva."""
+        if kind not in PAGE_URLS:
+            return None
+        view = self.new_tab(focus=False, load_newtab_page=False)
+        self.load_internal_page(view, kind)
+        view.setFocus()
+        return view
+
+    def refresh_internal_pages(self) -> None:
+        """Regenera las páginas internas abiertas (tras cambiar ajustes)."""
+        for index in range(self.tabs.count()):
+            for view in self.views_in_tab(index):
+                if view.internal_kind in PAGE_URLS:
+                    self.load_internal_page(view, view.internal_kind)
+
+    def refresh_internal_theme(self) -> None:
+        """Aplica los colores nuevos a las páginas internas sin recargarlas."""
+        css = css_vars(
+            self.settings.get("theme", "modern"),
+            self.settings.get("accent", DEFAULT_ACCENT),
+        )
+        script = (
+            "(function(){var s=document.getElementById('pz-theme-live');"
+            "if(!s){s=document.createElement('style');s.id='pz-theme-live';"
+            "document.head.appendChild(s);}s.textContent=" + json.dumps(css) + ";})()"
+        )
+        for index in range(self.tabs.count()):
+            for view in self.views_in_tab(index):
+                if not view.internal_url:
+                    continue
+                try:
+                    view.page().runJavaScript(script)
+                except RuntimeError:
+                    pass
 
     def _pinned_count(self) -> int:
         return sum(
@@ -1507,7 +1640,12 @@ class BrowserWindow(QMainWindow):
                 self.toggle_split_view()
                 container = self.tabs.widget(index)
                 if isinstance(container, SplitView) and len(split_urls) > 1 and len(container.views) > 1:
-                    container.views[1].load_input(split_urls[1])
+                    target = str(split_urls[1] or "")
+                    kind = kind_for_url(target)
+                    if kind:
+                        self.load_internal_page(container.views[1], kind)
+                    elif target:
+                        container.views[1].load_input(target)
         target = int(snapshot.get("active") or 0)
         self.tabs.setCurrentIndex(max(0, min(target, self.tabs.count() - 1)))
         self._on_tab_changed(self.tabs.currentIndex())
@@ -1824,7 +1962,8 @@ class BrowserWindow(QMainWindow):
         if index < 0:
             return
         raw = (dom_title or "").strip() or view.title().strip()
-        text = raw or host_of(view.url_string()) or "Nueva pestaña"
+        internal = PAGE_TITLES.get(view.internal_kind, "")
+        text = raw or internal or host_of(view.url_string()) or "Nueva pestaña"
         self.tabs.setTabText(index, self._tab_prefix(view) + truncate(text, 26))
         self.tabs.setTabToolTip(index, raw or text)
         self._sync_sidebar()
@@ -1902,7 +2041,7 @@ class BrowserWindow(QMainWindow):
                 self.history.add(view.title(), url)
 
         # Marcador pedido por el usuario mientras cargaba: ahora sí, con la
-        # URL y el título definitivos (las redirecciones ya no lo rompen).
+        # URL y el título definitivos (las redirecciones no lo rompen).
         if getattr(self, "_pending_bookmark", None) is view:
             self._pending_bookmark = None
             if ok:
@@ -1962,7 +2101,15 @@ class BrowserWindow(QMainWindow):
         self.statusBar().showMessage(f"Cargando {display_url(target)}…")
 
     def open_internal_page(self, text: str) -> bool:
-        """Páginas internas tipo chrome://settings, chrome://history, etc."""
+        """Páginas internas tipo chrome://settings o pedrozilla://profiles."""
+        kind = kind_for_url(text)
+        if kind:
+            view = self.current_view()
+            if view is None:
+                self.open_internal_tab(kind)
+            else:
+                self.load_internal_page(view, kind)
+            return True
         value = (text or "").strip().lower()
         prefix = next(
             (p for p in ("chrome://", "chromium://", "about:") if value.startswith(p)), None
@@ -1971,9 +2118,7 @@ class BrowserWindow(QMainWindow):
             return False
         page = value[len(prefix):].strip("/").split("/")[0]
 
-        if page in ("settings", "preferences", "ajustes"):
-            self.show_settings()
-        elif page in ("downloads", "descargas"):
+        if page in ("downloads", "descargas"):
             self.show_downloads()
         elif page in ("history", "historial"):
             self.show_history()
@@ -1993,9 +2138,10 @@ class BrowserWindow(QMainWindow):
             self.show_privacy()
         else:
             self.statusBar().showMessage(
-                "Páginas internas: chrome://settings, chrome://history, "
-                "chrome://downloads, chrome://bookmarks, chrome://newtab, "
-                "chrome://devtools, chrome://reader, chrome://privacy",
+                "Páginas internas: pedrozilla://settings, pedrozilla://profiles, "
+                "pedrozilla://extensions, chrome://history, chrome://downloads, "
+                "chrome://bookmarks, chrome://newtab, chrome://devtools, "
+                "chrome://reader, chrome://privacy",
                 8000,
             )
         return True
@@ -2076,12 +2222,18 @@ class BrowserWindow(QMainWindow):
                 icon("refresh", theme_tokens(active_theme()).text)
             )
             self.action_reload.setToolTip("Recargar (Ctrl+R)")
+        elif view.internal_kind in PAGE_URLS:
+            self.load_internal_page(view, view.internal_kind)
         elif view.is_new_tab_page:
             self.load_new_tab_page(view)
         else:
             view.reload()
 
     def hard_reload(self) -> None:
+        view = self.current_view()
+        if view is not None and view.internal_kind in PAGE_URLS:
+            self.load_internal_page(view, view.internal_kind)
+            return
         self.trigger_page_action(QWebEnginePage.WebAction.ReloadAndBypassCache)
 
     def stop_loading(self) -> None:
@@ -2172,7 +2324,12 @@ class BrowserWindow(QMainWindow):
     # ------------------------------------------------------------ marcadores
     def _update_star(self, view: WebView) -> None:
         url = view.url_string()
-        saved = bool(url) and not view.is_new_tab_page and self.bookmarks.contains(url)
+        saved = (
+            bool(url)
+            and not view.is_new_tab_page
+            and not view.internal_url
+            and self.bookmarks.contains(url)
+        )
         tokens = theme_tokens(active_theme())
         self.action_star.setIcon(icon("star", tokens.accent if saved else tokens.text))
         self.action_star.setToolTip(
@@ -2184,7 +2341,7 @@ class BrowserWindow(QMainWindow):
         if view is None:
             return
         url = view.url_string()
-        if not url or url == "about:blank" or view.is_new_tab_page:
+        if not url or url == "about:blank" or view.is_new_tab_page or view.internal_url:
             self.statusBar().showMessage("Esta página no se puede marcar", 3000)
             return
         # Si la página aún carga, esperamos al final: las redirecciones cambian
@@ -2337,32 +2494,16 @@ class BrowserWindow(QMainWindow):
 
     # ---------------------------------------------------------------- ajustes
     def show_settings(self) -> None:
-        from .dialogs import SettingsDialog
+        """Abre los ajustes en una pestaña local, al estilo de Firefox."""
+        self.open_internal_tab("settings")
 
-        dialog = SettingsDialog(self.settings, self, clear_data=self.clear_browsing_data)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        values = dialog.values()
-        reload_needed = values.get("javascript") != self.settings.get("javascript") or (
-            values.get("user_agent", "") != self.settings.get("user_agent", "")
-        )
-        self.settings.update(values)
-        self.apply_settings(reload_needed=reload_needed)
+    def show_profiles(self) -> None:
+        """Abre el gestor de perfiles en una pestaña local."""
+        self.open_internal_tab("profiles")
 
     def show_extensions(self) -> None:
-        """Abre el gestor de extensiones (solo perfiles persistentes)."""
-        if self.context.extensions is None:
-            QMessageBox.information(
-                self,
-                "Extensiones",
-                "Las extensiones no están disponibles en este perfil "
-                "(las ventanas privadas no las admiten).",
-            )
-            return
-        manager = extension_manager(self.profile)
-        if manager is None:
-            manager = self.context.extensions.manager
-        ExtensionsDialog(manager, self.context.extensions, self).exec()
+        """Abre la tienda local de extensiones en una pestaña."""
+        self.open_internal_tab("extensions")
 
     # ------------------------------------------------------- lectura / PiP / privacidad
     def toggle_reader_mode(self) -> None:
@@ -2498,19 +2639,25 @@ class BrowserWindow(QMainWindow):
                 view.set_zoom(zoom)
                 if view.is_new_tab_page:
                     self.load_new_tab_page(view)
+                elif view.internal_kind in PAGE_URLS:
+                    # Las páginas internas no se pueden recargar con reload():
+                    # su contenido vive en el HTML generado, no en la URL.
+                    self.load_internal_page(view, view.internal_kind)
                 elif reload_needed:
                     view.reload()
         self._rebuild_bookmarks_bar()
+        self.refresh_internal_theme()
 
-    def clear_browsing_data(self) -> None:
-        answer = QMessageBox.question(
-            self,
-            "Borrar datos de navegación",
-            "Se borrarán cookies, caché, historial y el almacenamiento local "
-            "de las páginas abiertas de este perfil.\n¿Continuar?",
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
+    def clear_browsing_data(self, confirm: bool = True) -> None:
+        if confirm:
+            answer = QMessageBox.question(
+                self,
+                "Borrar datos de navegación",
+                "Se borrarán cookies, caché, historial y el almacenamiento local "
+                "de las páginas abiertas de este perfil.\n¿Continuar?",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
         self.profile.cookieStore().deleteAllCookies()
         self.profile.clearHttpCache()
         self.history.clear()
@@ -2745,8 +2892,9 @@ class BrowserWindow(QMainWindow):
         add("Atajos", "Gestionar grupos", "SP_FileDialogDetailedView")
 
         section("AJUSTES")
-        add("Ajustes", "Extensiones", "SP_FileDialogContentsView")
         add("Ajustes", "Ajustes", "SP_ComputerIcon")
+        add("Ajustes", "Perfiles", "SP_FileDialogDetailedView")
+        add("Ajustes", "Extensiones", "SP_FileDialogContentsView")
         add("Ajustes", "Privacidad y seguridad", "SP_MessageBoxInformation")
 
         section("AYUDA")
@@ -2809,7 +2957,12 @@ class BrowserWindow(QMainWindow):
 
     def _reload_tab(self, index: int) -> None:
         for view in self.views_in_tab(index):
-            view.reload()
+            if view.internal_kind in PAGE_URLS:
+                self.load_internal_page(view, view.internal_kind)
+            elif view.is_new_tab_page:
+                self.load_new_tab_page(view)
+            else:
+                view.reload()
 
     def _close_other_tabs(self, index: int) -> None:
         for position in range(self.tabs.count() - 1, -1, -1):

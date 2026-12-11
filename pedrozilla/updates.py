@@ -72,7 +72,7 @@ class UpdateChecker(QObject):
             )
             request.setTransferTimeout(15000)
         except (AttributeError, TypeError):
-            # Qt antiguo: se mantiene la petición sin timeout explícito.
+            # Sin setTransferTimeout: se mantiene la petición sin timeout explícito.
             pass
 
         self._reply = self._manager.get(request)

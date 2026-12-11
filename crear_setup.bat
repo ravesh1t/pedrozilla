@@ -10,9 +10,9 @@ set "DIR=%~dp0"
 pushd "%DIR%" || exit /b 1
 
 rem Version única, definida en pedrozilla\__init__.py.
-rem También se puede pasar como primer argumento: crear_setup.bat 1.2.0
-rem Los delimitadores incluyen el espacio para que el token sea "1.2.0"
-rem (sin espacios ni comillas) y NSIS reciba /DVERSION=1.2.0 correctamente.
+rem También se puede pasar como primer argumento: crear_setup.bat 1.3.0
+rem Los delimitadores incluyen el espacio para que el token sea "1.3.0"
+rem (sin espacios ni comillas) y NSIS reciba /DVERSION=1.3.0 correctamente.
 set "VERSION=%~1"
 if defined VERSION goto version_ready
 

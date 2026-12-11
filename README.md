@@ -82,12 +82,13 @@ pedrozilla --help
 Opciones de arranque:
 
 ```text
-pedrozilla [--incognito] [--debug] [URL ...]
+pedrozilla [--incognito] [--profile PERFIL] [--debug] [URL ...]
 ```
 
 | Opción | Descripción |
 | --- | --- |
 | `--incognito`, `-i` | Abre una ventana privada. |
+| `--profile PERFIL` | Abre con un perfil concreto (id o nombre). |
 | `--debug` | Muestra los mensajes de la consola JavaScript. |
 
 ## Atajos
@@ -117,10 +118,14 @@ pedrozilla [--incognito] [--debug] [URL ...]
 
 Pedrozilla no envía telemetría. Guarda los datos localmente:
 
-- **Linux:** `~/.config/pedrozilla/` (`settings.json`, `history.json`,
-  `bookmarks.json`, `shortcuts.json`, sesión) y `~/.local/share/pedrozilla/`
-  (caché y perfil de Chromium).
+- **Linux:** `~/.config/pedrozilla/` (`settings.json` compartido, `profiles.json`,
+  `shortcuts.json`, historial y marcadores del perfil) y
+  `~/.local/share/pedrozilla/` (caché y perfil de Chromium).
 - **Windows:** `%APPDATA%\pedrozilla\` y `%LOCALAPPDATA%\pedrozilla\`.
+- Los perfiles adicionales viven en `profiles/<id>/` dentro de esas mismas
+  carpetas y se registran en `profiles.json`. Cada uno guarda su historial,
+  marcadores, sesión, cookies y extensiones; los ajustes (`settings.json`) son
+  comunes. El perfil «Personal» conserva las rutas históricas.
 
 Puedes borrar esos directorios para restablecer el navegador por completo.
 
@@ -161,6 +166,10 @@ pedrozilla/
 │   ├── browser.py       # ventana, pestañas, navegación y menús
 │   ├── dialogs.py       # ajustes, historial, marcadores, privacidad…
 │   ├── storage.py       # persistencia local (JSON)
+│   ├── profiles.py      # registro de perfiles y arranque con --profile
+│   ├── internal_pages.py # ajustes, perfiles y tienda como páginas locales
+│   ├── internal_bridge.py # puente QWebChannel de las páginas internas
+│   ├── store.py         # catálogo y descarga de extensiones open source
 │   ├── newtab*.py       # página de nueva pestaña (HTML + puente Qt/JS)
 │   ├── downloads.py     # gestor de descargas
 │   ├── blocker.py       # bloqueo básico de anuncios y rastreadores

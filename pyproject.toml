@@ -43,7 +43,7 @@ packages = ["pedrozilla", "pedrozilla.data"]
 version = { attr = "pedrozilla.__version__" }
 
 [tool.setuptools.package-data]
-pedrozilla = ["pedrozilla.ico", "instalar.*"]
+pedrozilla = ["pedrozilla.ico", "logo.svg", "logo.png", "instalar.*"]
 "pedrozilla.data" = ["*.js"]
 
 [tool.ruff]

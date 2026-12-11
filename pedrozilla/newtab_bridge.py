@@ -16,9 +16,9 @@ class NewTabBridge(QObject):
     """Operaciones que la nueva pestaña puede pedirle al navegador."""
 
     def __init__(self, context, window=None, parent: QObject | None = None) -> None:
-        # Con dueño, el puente vive exactamente lo que vive su pestaña. Antes no
-        # tenía padre y la ventana sobrescribía la referencia al abrir otra
-        # pestaña, dejando un QWebChannel apuntando a un objeto ya liberado.
+        # Con dueño, el puente vive exactamente lo que vive su pestaña. Sin
+        # padre, la ventana sobrescribiría la referencia al abrir otra pestaña
+        # y el QWebChannel quedaría apuntando a un objeto ya liberado.
         super().__init__(parent)
         self._context = context
         self._window = window

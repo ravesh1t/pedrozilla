@@ -3,6 +3,53 @@
 Todas las versiones relevantes de Pedrozilla. La versión se define únicamente
 en `pedrozilla/__init__.py` y los tags siguen el formato `vX.Y.Z`.
 
+## 1.3.0 — 2026-12-11
+
+Esta versión añade perfiles reales, páginas internas en pestañas y una tienda
+local de extensiones open source.
+
+### Páginas internas
+
+- **Ajustes, perfiles y extensiones viven en pestañas**, como en Firefox:
+  `pedrozilla://settings`, `pedrozilla://profiles` y `pedrozilla://extensions`
+  (también se aceptan `chrome://settings`, `about:ajustes`, etc.).
+- Las páginas se generan con el tema y el color de acento activos y hablan con
+  el navegador mediante un puente local `QWebChannel`; no necesitan conexión.
+- Recargar, el menú contextual y la sesión respetan las URLs internas.
+
+### Perfiles
+
+- Registro compartido `profiles.json` con perfil predeterminado, fechas de
+  creación/uso y nombre editable.
+- Cada perfil tiene sus propios datos de navegación (historial, marcadores,
+  sesión, cookies, caché y extensiones). Los ajustes —tema, acento, buscador,
+  privacidad— son comunes para que se conserven al cambiar de perfil o
+  reiniciar. «Personal» conserva las rutas históricas.
+- Nueva opción de arranque `--profile PERFIL` (por id o nombre).
+- Abrir otro perfil lanza una instancia nueva del navegador para no mezclar
+  datos de Chromium en caliente.
+- Gestor visual para crear, renombrar, borrar y elegir el perfil de arranque.
+
+### Tienda local de extensiones
+
+- Catálogo curado de proyectos open source (uBlock Origin Lite, Dark Reader,
+  SponsorBlock, KeePassXC-Browser, Stylus, Violentmonkey, Bitwarden, etc.).
+- Descarga la última release de GitHub, elige el ZIP de Chromium y valida que el
+  `manifest.json` esté en la raíz y sea Manifest V3 antes de instalar.
+- Instalación, activación, desactivación y desinstalación desde la página, con
+  progreso de descarga y URL de reserva si la API de GitHub no responde.
+- Instalación manual de un `.zip` o de una carpeta, y acceso a la carpeta de
+  extensiones del perfil.
+
+### Correcciones
+
+- Los ajustes (tema, acento, buscador, privacidad, etc.) se guardan una sola vez
+  en la configuración raíz compartida: se conservan al cambiar de perfil y al
+  cerrar y volver a abrir el navegador. Cada escritura relee el archivo para no
+  pisar cambios hechos desde otra ventana o instancia.
+- El logotipo oficial sustituye a la letra «P» en la barra lateral de las
+  páginas internas y en el avatar de la nueva pestaña.
+
 ## 1.2.0 — 2026-12-07
 
 Esta versión se centra en privacidad, rapidez de uso diario y en hacer que la

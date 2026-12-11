@@ -42,6 +42,8 @@ class NewTabTests(unittest.TestCase):
         self.assertIn('"workspace": "Personal"', html)
         self.assertIn("https://example.com", html)
         self.assertIn("https://duckduckgo.com/?q={query}", html)
+        self.assertIn("data:image/", html)
+        self.assertNotIn('<div class="avatar" title="PedroZilla">P</div>', html)
 
     def test_reader_and_pip_scripts(self) -> None:
         from pedrozilla.reader import picture_in_picture_script, reader_script
@@ -69,6 +71,304 @@ class NewTabTests(unittest.TestCase):
             "block_trackers",
         ):
             self.assertIn(key, DEFAULT_SETTINGS)
+
+
+class InternalPagesTests(unittest.TestCase):
+    def test_kind_for_url_accepts_firefox_style_aliases(self) -> None:
+        from pedrozilla.internal_pages import kind_for_url
+
+        for url in (
+            "pedrozilla://settings",
+            "pedrozilla://preferences",
+            "chrome://settings",
+            "about:ajustes",
+            "PEDROZILLA://SETTINGS/",
+        ):
+            self.assertEqual(kind_for_url(url), "settings")
+        self.assertEqual(kind_for_url("pedrozilla://profiles"), "profiles")
+        self.assertEqual(kind_for_url("chrome://extensiones"), "extensions")
+        self.assertEqual(kind_for_url("pedrozilla://tienda"), "extensions")
+        self.assertIsNone(kind_for_url("https://example.com"))
+        self.assertIsNone(kind_for_url("about:blank"))
+
+    def test_generated_pages_have_no_placeholders(self) -> None:
+        from pedrozilla.internal_pages import (
+            PAGE_TITLES,
+            PAGE_URLS,
+            profiles_html,
+            settings_html,
+            store_html,
+        )
+        from pedrozilla.storage import DEFAULT_SETTINGS
+
+        pages = {
+            "settings": settings_html(
+                settings=dict(DEFAULT_SETTINGS),
+                version="9.9",
+                profile_name="Personal",
+            ),
+            "profiles": profiles_html(
+                data={}, version="9.9", profile_name="Personal"
+            ),
+            "extensions": store_html(
+                data={}, version="9.9", profile_name="Personal"
+            ),
+        }
+        for kind, html in pages.items():
+            self.assertFalse(re.findall(r"__[A-Z_]+__", html), kind)
+            self.assertIn(PAGE_URLS[kind], html)
+            self.assertIn(PAGE_TITLES[kind], html)
+            self.assertIn("data-nav", html)
+            self.assertIn("new QWebChannel", html)
+            self.assertIn("Pedrozilla 9.9", html)
+            self.assertIn("data:image/", html)
+            self.assertNotIn('<div class="logo">P</div>', html)
+
+        self.assertIn('data-key="theme"', pages["settings"])
+        self.assertIn('id="create-profile"', pages["profiles"])
+        self.assertIn('id="store-grid"', pages["extensions"])
+        self.assertIn('id="store-search"', pages["extensions"])
+
+    def test_internal_theme_variables_are_embedded(self) -> None:
+        from pedrozilla.internal_pages import settings_html
+
+        dark = settings_html(
+            theme="dark", settings={}, version="1", profile_name="Personal"
+        )
+        light = settings_html(
+            theme="light", settings={}, version="1", profile_name="Personal"
+        )
+        self.assertIn("--bg:#17191d", dark)
+        self.assertIn("--bg:#eef1f5", light)
+        self.assertNotIn("--bg:#17191d", light)
+
+
+class StoreCatalogTests(unittest.TestCase):
+    def test_catalog_is_complete_and_unique(self) -> None:
+        from pedrozilla.store import CATALOG, catalog_entry, public_catalog
+
+        ids = [entry["id"] for entry in CATALOG]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertGreaterEqual(len(ids), 10)
+        for entry in CATALOG:
+            for key in ("id", "name", "author", "repo", "license", "description", "fallback"):
+                self.assertTrue(entry.get(key), f"{entry.get('id')}: falta {key}")
+            self.assertTrue(entry["repo"].count("/") == 1)
+            self.assertTrue(entry["fallback"].startswith("https://github.com/"))
+        view = public_catalog()
+        self.assertEqual(len(view), len(CATALOG))
+        self.assertNotIn("fallback", view[0])
+        self.assertNotIn("asset", view[0])
+        self.assertIsNone(catalog_entry("no-existe"))
+        self.assertEqual(catalog_entry("darkreader")["name"], "Dark Reader")
+
+    def test_choose_asset_prefers_clean_chromium_zip(self) -> None:
+        from pedrozilla.store import catalog_entry, choose_asset
+
+        entry = catalog_entry("darkreader")
+        assets = [
+            {
+                "name": "darkreader-firefox.zip",
+                "browser_download_url": "https://example.com/firefox.zip",
+            },
+            {
+                "name": "darkreader-chrome-mv3.zip",
+                "browser_download_url": "https://example.com/chrome.zip",
+            },
+            {
+                "name": "darkreader-chrome-mv3-beta.zip",
+                "browser_download_url": "https://example.com/beta.zip",
+            },
+        ]
+        self.assertEqual(
+            choose_asset(entry, assets), "https://example.com/chrome.zip"
+        )
+        # Sin assets utilizables se recurre a la URL de reserva verificada.
+        self.assertEqual(
+            choose_asset(entry, [{"name": "darkreader-firefox.zip", "browser_download_url": "x"}]),
+            entry["fallback"],
+        )
+
+    def test_choose_asset_ignores_other_browsers_and_sources(self) -> None:
+        from pedrozilla.store import catalog_entry, choose_asset
+
+        entry = catalog_entry("ublock-lite")
+        assets = [
+            {"name": "uBOLite_2026.chromium.zip", "browser_download_url": "https://e/u.zip"},
+            {"name": "uBOLite_2026.firefox.xpi", "browser_download_url": "https://e/f.xpi"},
+            {"name": "uBOLite_2026.edge.zip", "browser_download_url": "https://e/e.zip"},
+        ]
+        self.assertEqual(choose_asset(entry, assets), "https://e/u.zip")
+
+    def test_manifest_validation_requires_mv3(self) -> None:
+        from pedrozilla.store import validate_manifest_bytes
+
+        good = b'{"manifest_version": 3, "name": "Demo", "version": "1.0"}'
+        ok, message = validate_manifest_bytes(good)
+        self.assertTrue(ok)
+        self.assertEqual(message, "")
+
+        for bad in (
+            b"",
+            b"no es json",
+            b'{"manifest_version": 2, "name": "Demo", "version": "1.0"}',
+            b'{"manifest_version": 3, "version": "1.0"}',
+            b'{"manifest_version": 3, "name": "Demo"}',
+            b'["no", "es", "un", "objeto"]',
+        ):
+            ok, message = validate_manifest_bytes(bad)
+            self.assertFalse(ok)
+            self.assertTrue(message)
+
+    def test_zip_and_folder_validation(self) -> None:
+        import zipfile
+
+        from pedrozilla.store import (
+            validate_extension_folder,
+            validate_extension_zip,
+        )
+
+        manifest = b'{"manifest_version": 3, "name": "Demo", "version": "1.0"}'
+        with tempfile.TemporaryDirectory() as tmp:
+            from pathlib import Path
+
+            base = Path(tmp)
+            good = base / "good.zip"
+            with zipfile.ZipFile(good, "w") as bundle:
+                bundle.writestr("manifest.json", manifest)
+                bundle.writestr("background.js", "console.log('ok');")
+            self.assertEqual(validate_extension_zip(good), (True, ""))
+
+            nested = base / "nested.zip"
+            with zipfile.ZipFile(nested, "w") as bundle:
+                bundle.writestr("extension/manifest.json", manifest)
+            ok, message = validate_extension_zip(nested)
+            self.assertFalse(ok)
+            self.assertIn("raíz", message)
+
+            broken = base / "broken.zip"
+            broken.write_bytes(b"not a zip")
+            self.assertFalse(validate_extension_zip(broken)[0])
+
+            folder = base / "folder"
+            folder.mkdir()
+            self.assertFalse(validate_extension_folder(folder)[0])
+            (folder / "manifest.json").write_bytes(manifest)
+            self.assertEqual(validate_extension_folder(folder), (True, ""))
+
+
+class ProfileStoreTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="pedrozilla-profiles-")
+        self.addCleanup(self._tmp.cleanup)
+        self._old_config = os.environ.get("XDG_CONFIG_HOME")
+        self._old_data = os.environ.get("XDG_DATA_HOME")
+        os.environ["XDG_CONFIG_HOME"] = self._tmp.name
+        os.environ["XDG_DATA_HOME"] = self._tmp.name
+
+        def restore() -> None:
+            for key, value in (
+                ("XDG_CONFIG_HOME", self._old_config),
+                ("XDG_DATA_HOME", self._old_data),
+            ):
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+        self.addCleanup(restore)
+
+    def test_default_profile_and_lookup(self) -> None:
+        from pedrozilla.profiles import DEFAULT_PROFILE_ID, ProfileStore
+
+        store = ProfileStore()
+        default = store.default()
+        self.assertEqual(default["id"], DEFAULT_PROFILE_ID)
+        self.assertEqual(default["name"], "Personal")
+        self.assertTrue(default["legacy"])
+        self.assertEqual(store.resolve("personal")["id"], DEFAULT_PROFILE_ID)
+        self.assertEqual(store.resolve(DEFAULT_PROFILE_ID)["id"], DEFAULT_PROFILE_ID)
+        self.assertIsNone(store.resolve("no-existe"))
+
+    def test_create_rename_default_and_delete(self) -> None:
+        from pedrozilla.profiles import ProfileStore, profile_paths
+
+        store = ProfileStore()
+        first = store.create("Trabajo")
+        self.assertTrue(first["id"].startswith("p-"))
+        self.assertEqual(first["name"], "Trabajo")
+        self.assertTrue(profile_paths(first["id"])["config"].is_dir())
+        self.assertTrue(profile_paths(first["id"])["data"].is_dir())
+
+        second = store.create("trabajo")
+        self.assertEqual(second["name"], "trabajo 2")
+
+        renamed = store.rename(second["id"], "Ocio")
+        self.assertEqual(renamed["name"], "Ocio")
+        self.assertEqual(store.resolve("ocio")["id"], second["id"])
+
+        store.set_default(second["id"])
+        self.assertEqual(store.default_id(), second["id"])
+        self.assertEqual(store.entries()[0]["id"], second["id"])
+
+        with self.assertRaises(ValueError):
+            store.delete(second["id"], current_id=second["id"])
+        with self.assertRaises(ValueError):
+            store.delete("default")
+        with self.assertRaises(KeyError):
+            store.rename("no-existe", "Nombre")
+
+        view = store.as_dict(current_id=second["id"])
+        self.assertEqual(view["current"], second["id"])
+        self.assertTrue(next(item for item in view["profiles"] if item["id"] == second["id"])["current"])
+
+        store.delete(second["id"], current_id="default")
+        self.assertIsNone(store.resolve(second["id"]))
+        self.assertEqual(store.default_id(), "default")
+        self.assertFalse(profile_paths(second["id"])["config"].exists())
+
+    def test_names_are_sanitized_and_limited(self) -> None:
+        from pedrozilla.profiles import PROFILE_NAME_LIMIT, ProfileStore
+
+        store = ProfileStore()
+        profile = store.create("  Tra/bajo: 2026  ")
+        self.assertEqual(profile["name"], "Trabajo 2026")
+        with self.assertRaises(ValueError):
+            store.create("///")
+
+        long_name = "x" * (PROFILE_NAME_LIMIT + 20)
+        self.assertEqual(len(store.create(long_name)["name"]), PROFILE_NAME_LIMIT)
+
+    def test_settings_are_shared_and_survive_profile_switch(self) -> None:
+        from pedrozilla.profiles import ProfileStore, activate
+        from pedrozilla.storage import Settings, root_config_dir
+
+        store = ProfileStore()
+        personal = store.default()
+        activate(personal)
+        settings = Settings()
+        settings.set("theme", "dark")
+        settings.set("accent", "#123456")
+
+        work = store.create("Trabajo")
+        activate(work)
+        reopened = Settings()
+        self.assertEqual(reopened.get("theme"), "dark")
+        self.assertEqual(reopened.get("accent"), "#123456")
+        self.assertEqual(
+            (root_config_dir() / "settings.json").resolve(),
+            Settings()._file.path.resolve(),
+        )
+
+        # Dos ventanas/instancias con copias distintas no deben pisarse.
+        first = Settings()
+        second = Settings()
+        first.set("theme", "light")
+        second.set("accent", "#abcdef")
+        fresh = Settings()
+        self.assertEqual(fresh.get("theme"), "light")
+        self.assertEqual(fresh.get("accent"), "#abcdef")
+        self.assertEqual(fresh.get("search_engine"), "duckduckgo")
 
 
 class DesignTokensTests(unittest.TestCase):
@@ -210,6 +510,54 @@ class GuiTests(unittest.TestCase):
         self.window.close_tab(self.window.tabs.count() - 1)
         self.assertEqual(self.window.tabs.count(), before)
 
+    def test_internal_pages_open_as_tabs(self) -> None:
+        import json
+
+        baseline = self.window.tabs.count()
+        try:
+            opened = []
+            for kind, label in (
+                ("settings", "Ajustes"),
+                ("profiles", "Perfiles"),
+                ("extensions", "Extensiones"),
+            ):
+                before = self.window.tabs.count()
+                self.window.open_internal_tab(kind)
+                self.assertEqual(self.window.tabs.count(), before + 1)
+                view = self.window.current_view()
+                opened.append(view)
+                self.assertEqual(view.internal_url, f"pedrozilla://{kind}")
+                self.assertEqual(view.internal_kind, kind)
+                self.window._sync_titles(view)
+                self.assertIn(
+                    label, self.window.tabs.tabText(self.window.tabs.currentIndex())
+                )
+                bridge = getattr(view, "_internal_bridge", None)
+                self.assertIsNotNone(bridge)
+
+            self.assertEqual(
+                json.loads(bridge.getEnvironment())["profile_name"], "Personal"
+            )
+            self.assertIn("profiles", json.loads(bridge.getProfiles()))
+            store = json.loads(bridge.getStoreData())
+            self.assertIn("catalog", store)
+            self.assertIn("installed", store)
+
+            created = json.loads(bridge.createProfile("Prueba interna"))
+            self.assertTrue(created["ok"])
+            profile_id = created["profile"]["id"]
+            self.assertTrue(
+                any(
+                    item["id"] == profile_id
+                    for item in json.loads(bridge.getProfiles())["profiles"]
+                )
+            )
+            self.assertTrue(json.loads(bridge.renameProfile(profile_id, "Prueba renombrada"))["ok"])
+            self.assertTrue(json.loads(bridge.deleteProfile(profile_id))["ok"])
+        finally:
+            while self.window.tabs.count() > baseline:
+                self.window.close_tab(self.window.tabs.count() - 1)
+
     def test_privacy_dialog(self) -> None:
         from pedrozilla.dialogs import PrivacyDialog
 
@@ -256,8 +604,8 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.window.menuBar().actions(), [])
         self.assertEqual(self.window.action_menu.text(), "☰")
         self.assertEqual(self.window._menu_button.objectName(), "MenuButton")
-        self.assertGreaterEqual(self.window._menu_button.minimumWidth(), 48)
-        self.assertGreaterEqual(self.window._menu_button.minimumHeight(), 38)
+        self.assertGreaterEqual(self.window._menu_button.minimumWidth(), 34)
+        self.assertGreaterEqual(self.window._menu_button.minimumHeight(), 30)
 
         menu = self.window._build_main_menu()
         self.assertEqual(menu.objectName(), "PedrozillaMainMenu")
@@ -291,6 +639,7 @@ class GuiTests(unittest.TestCase):
             "Añadir marcador",
             "Abrir carpeta de descargas",
             "Privacidad y seguridad",
+            "Perfiles",
             "Acerca de Pedrozilla",
         ):
             self.assertIn(expected, labels)

@@ -74,7 +74,7 @@ def _app_dir(env_var: str, fallback: str) -> Path:
     return path
 
 
-def config_dir() -> Path:
+def _base_config_dir() -> Path:
     if os.name == "nt":
         # En Windows lo habitual es %APPDATA%; se respeta XDG_CONFIG_HOME si
         # el usuario lo tiene definido (por ejemplo, con MSYS2 o Cygwin).
@@ -85,13 +85,65 @@ def config_dir() -> Path:
     return _app_dir("XDG_CONFIG_HOME", "~/.config")
 
 
-def data_dir() -> Path:
+def _base_data_dir() -> Path:
     if os.name == "nt":
         base = os.environ.get("XDG_DATA_HOME")
         if base:
             return _app_dir("XDG_DATA_HOME", "~/.local/share")
         return _app_dir("LOCALAPPDATA", "~/AppData/Local")
     return _app_dir("XDG_DATA_HOME", "~/.local/share")
+
+
+#: Perfil activo. Si es None se usan las rutas históricas (perfil «Personal»),
+#: de modo que los usuarios existentes conservan sus datos sin migraciones.
+_ACTIVE_PROFILE: dict[str, Any] | None = None
+
+
+def root_config_dir() -> Path:
+    """Carpeta de configuración raíz, compartida por el registro de perfiles."""
+    return _base_config_dir()
+
+
+def root_data_dir() -> Path:
+    """Carpeta de datos raíz, compartida por el registro de perfiles."""
+    return _base_data_dir()
+
+
+def config_dir() -> Path:
+    """Carpeta de configuración del perfil activo."""
+    if _ACTIVE_PROFILE is not None:
+        return Path(_ACTIVE_PROFILE["config"])
+    return root_config_dir()
+
+
+def data_dir() -> Path:
+    """Carpeta de datos del perfil activo."""
+    if _ACTIVE_PROFILE is not None:
+        return Path(_ACTIVE_PROFILE["data"])
+    return root_data_dir()
+
+
+def set_active_profile(config: str | Path | None, data: str | Path | None) -> None:
+    """Fija las carpetas del perfil activo (None restaura las rutas raíz)."""
+    global _ACTIVE_PROFILE
+    if config is None or data is None:
+        _ACTIVE_PROFILE = None
+        return
+    config_path = Path(config)
+    data_path = Path(data)
+    config_path.mkdir(parents=True, exist_ok=True)
+    data_path.mkdir(parents=True, exist_ok=True)
+    _ACTIVE_PROFILE = {"config": config_path, "data": data_path}
+
+
+def active_profile_paths() -> dict[str, str]:
+    """Rutas del perfil activo (para mostrarlas en la interfaz)."""
+    return {
+        "config": str(config_dir()),
+        "data": str(data_dir()),
+        "root_config": str(root_config_dir()),
+        "root_data": str(root_data_dir()),
+    }
 
 
 def default_download_dir() -> Path:
@@ -122,6 +174,10 @@ class _JsonFile:
             json.dumps(self._default)
         )
 
+    def reload(self) -> None:
+        """Vuelve a leer el archivo para no pisar cambios de otra instancia."""
+        self.data = self._load()
+
     def save(self) -> None:
         tmp = self.path.with_name(self.path.name + ".tmp")
         # Los archivos grandes (historial, sesión) se guardan compactos: el
@@ -141,18 +197,30 @@ class _JsonFile:
 
 
 class Settings(QObject):
-    """Preferencias del usuario (lectura/escritura con guardado inmediato)."""
+    """Preferencias del usuario (lectura/escritura con guardado inmediato).
+
+    Los ajustes son **comunes a todos los perfiles** y viven en la carpeta de
+    configuración raíz. Los perfiles separan datos de navegación (historial,
+    marcadores, sesión, cookies, caché y extensiones), pero el tema, el acento
+    y el resto de preferencias deben conservarse al cambiar de perfil o al
+    reiniciar el navegador.
+    """
 
     changed = Signal(str, object)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
-        self._file = _JsonFile(config_dir() / "settings.json", DEFAULT_SETTINGS, indent=2)
+        self._file = _JsonFile(root_config_dir() / "settings.json", DEFAULT_SETTINGS, indent=2)
 
     def get(self, key: str, default: Any = None) -> Any:
         return self._file.data.get(key, DEFAULT_SETTINGS.get(key, default))
 
     def set(self, key: str, value: Any) -> None:
+        # Puede haber otra ventana, otro perfil o una segunda instancia del
+        # navegador con una copia anterior del archivo. Se relee antes de
+        # escribir para que un cambio de tema no borre, por ejemplo, el acento
+        # que acaba de guardar otra ventana.
+        self._file.reload()
         if self._file.data.get(key) == value:
             return
         self._file.data[key] = value

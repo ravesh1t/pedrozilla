@@ -2,6 +2,26 @@
 
 Documento vivo con lo implementado y lo que falta para que Pedrozilla sea un navegador ligero, privado y usable a diario.
 
+## Lo nuevo (1.3.0)
+
+### Páginas internas en pestañas
+- **Ajustes, perfiles y tienda** se abren como páginas locales en pestañas: `pedrozilla://settings`, `pedrozilla://profiles` y `pedrozilla://extensions` (también `chrome://settings`, `about:ajustes`…). Se generan con el tema activo y se comunican con el navegador por un puente local (`QWebChannel`), sin conexión.
+- Recargar y la sesión conservan la página interna en lugar de perderla.
+
+### Perfiles
+- **Registro `profiles.json`** con perfil predeterminado y fechas de uso. Cada perfil separa historial, marcadores, sesión, cookies, caché y extensiones; los **ajustes son comunes** (tema, acento, buscador, privacidad) para que se conserven al cambiar de perfil. «Personal» mantiene las rutas antiguas.
+- **`--profile PERFIL`** para arrancar directamente con un perfil (id o nombre) y gestor visual para crear, renombrar, borrar y elegir el perfil de inicio.
+- Abrir otro perfil inicia una **instancia nueva** para no mezclar datos de Chromium en caliente.
+
+### Tienda local de extensiones
+- **Catálogo curado de código abierto** (uBlock Origin Lite, Dark Reader, SponsorBlock, KeePassXC-Browser, Stylus, Violentmonkey, Bitwarden, Web Archives, Search by Image, I Still Don't Care About Cookies y Buster).
+- Descarga la **última release de GitHub**, elige el ZIP de Chromium y valida `manifest.json` en la raíz con **Manifest V3** antes de instalar. Si la API falla, usa una URL de reserva verificada.
+- Instalar, activar, desactivar y quitar desde la página, con progreso de descarga; también se puede instalar un `.zip` o una carpeta manualmente.
+
+### Correcciones
+- Los **ajustes son comunes a todos los perfiles**: el tema, el acento y el resto de preferencias se guardan en la configuración raíz y se conservan al cambiar de perfil o reiniciar. Las escrituras releen el archivo para no pisar cambios de otra ventana.
+- El **logotipo oficial** sustituye la letra «P» en la barra lateral de ajustes/perfiles/tienda y en el avatar de la nueva pestaña.
+
 ## Lo nuevo (1.2.0)
 
 ### Rendimiento y privacidad
@@ -48,7 +68,6 @@ Documento vivo con lo implementado y lo que falta para que Pedrozilla sea un nav
 ### Prioridad media
 - [ ] **Gestor de contraseñas** local (con cifrado del sistema) / integración con secretos del escritorio.
 - [ ] **Notificaciones web nativas** (presentador de notificaciones).
-- [ ] **Perfiles separados** (además de normal/privado).
 - [ ] **Importar/exportar** historial y configuración completa.
 - [ ] **Captura de pantalla** de página completa.
 - [ ] **Traducción** (servicio configurable, opcional).

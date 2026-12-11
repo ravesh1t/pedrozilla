@@ -33,6 +33,8 @@ echo "==> Creando ejecutable autónomo"
   --name Pedrozilla \
   --icon "$ROOT/pedrozilla/pedrozilla.ico" \
   --add-data "$ROOT/pedrozilla/pedrozilla.ico:pedrozilla" \
+  --add-data "$ROOT/pedrozilla/logo.svg:pedrozilla" \
+  --add-data "$ROOT/pedrozilla/logo.png:pedrozilla" \
   --add-data "$ROOT/pedrozilla/data/qwebchannel.js:pedrozilla/data" \
   --hidden-import pedrozilla.updates \
   --workpath "$BUILD/work" \

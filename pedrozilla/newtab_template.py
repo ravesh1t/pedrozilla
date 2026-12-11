@@ -40,7 +40,8 @@ button{cursor:pointer}
 .tools{display:flex;gap:var(--space-1);align-items:center}
 .toolbtn{width:34px;height:34px;border:0;border-radius:var(--radius-sm);color:var(--text-muted);background:var(--glass);font-size:16px}
 .toolbtn:hover,.pill:hover{background:var(--surface-elevated);color:var(--text)}
-.avatar{width:34px;height:34px;border-radius:var(--radius-pill);border:2px solid var(--glass-border);background:var(--accent);display:grid;place-items:center;color:var(--accent-text);font-weight:700;font-size:12px;margin-left:var(--space-1)}
+.avatar{width:34px;height:34px;border-radius:var(--radius-pill);border:2px solid var(--glass-border);background:transparent;display:grid;place-items:center;overflow:hidden;margin-left:var(--space-1)}
+.avatar img{width:100%;height:100%;object-fit:contain;display:block}
 
 /* --- Contenido --------------------------------------------------------- */
 main{width:min(960px,calc(100% - var(--space-4) * 2));margin:var(--space-5) auto 60px}
@@ -124,7 +125,7 @@ main{width:min(960px,calc(100% - var(--space-4) * 2));margin:var(--space-5) auto
     <button class="toolbtn optional" title="Atajos" id="shortcutsBtn">⌘</button>
     <button class="toolbtn" title="Ajustes" id="settingsBtn">⚙</button>
   </div>
-  <div class="avatar" title="PedroZilla">P</div>
+  <div class="avatar" title="PedroZilla"><img src="__AVATAR__" alt="Pedrozilla"></div>
 </header>
 
 <main>

@@ -6,6 +6,7 @@ Uso:
 
 Opciones:
     --incognito       abre una ventana privada
+    --profile PERFIL  abre con un perfil concreto (id o nombre)
     --debug           muestra los mensajes de la consola JavaScript
 """
 
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import QApplication
 
 from . import __version__
 from .browser import BrowserContext, apply_theme, brand_icon
+from .profiles import ProfileStore, activate
 from .storage import Bookmarks, History, Settings
 
 
@@ -30,6 +32,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument("urls", nargs="*", help="URLs o búsquedas a abrir al arrancar")
     parser.add_argument("--incognito", "-i", action="store_true", help="abrir una ventana privada")
+    parser.add_argument(
+        "--profile",
+        metavar="PERFIL",
+        help="abrir con un perfil concreto (id o nombre)",
+    )
     parser.add_argument("--debug", action="store_true", help="mostrar la consola JavaScript")
     parser.add_argument("--version", action="version", version=f"Pedrozilla {__version__}")
     return parser.parse_args(argv)
@@ -52,6 +59,21 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName("Pedrozilla")
     app.setQuitOnLastWindowClosed(True)
 
+    # Registro de perfiles: cada uno guarda sus datos de navegación (historial,
+    # marcadores, sesión, cookies, caché y extensiones). Los ajustes son
+    # comunes y se leen de la carpeta raíz, así que el tema y el resto de
+    # preferencias no cambian al abrir otro perfil ni al reiniciar.
+    profiles = ProfileStore()
+    profile = profiles.resolve(args.profile) if args.profile else None
+    if args.profile and profile is None:
+        print(
+            f"[pedrozilla] no existe el perfil «{args.profile}»; se abre el predeterminado.",
+            file=sys.stderr,
+        )
+    profile = profile or profiles.default()
+    activate(profile)
+    profiles.touch(str(profile.get("id")))
+
     settings = Settings(app)
     history = History(app)
     bookmarks = Bookmarks(app)
@@ -61,7 +83,13 @@ def main(argv: list[str] | None = None) -> int:
 
     apply_theme(app, settings.get("theme", "modern"))
 
-    context = BrowserContext(settings, history, bookmarks)
+    context = BrowserContext(
+        settings,
+        history,
+        bookmarks,
+        profile_id=str(profile.get("id")),
+        profile_name=str(profile.get("name") or profile.get("id")),
+    )
     context.build_persistent_profile()
 
     urls = [url for url in args.urls if url]
