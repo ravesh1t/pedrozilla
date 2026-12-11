@@ -48,7 +48,8 @@ local de extensiones open source.
   cerrar y volver a abrir el navegador. Cada escritura relee el archivo para no
   pisar cambios hechos desde otra ventana o instancia.
 - El logotipo oficial sustituye a la letra «P» en la barra lateral de las
-  páginas internas y en el avatar de la nueva pestaña.
+  páginas internas y en el avatar de la nueva pestaña, que ahora va sin borde y
+  algo más grande.
 
 ## 1.2.0 — 2026-12-07
 

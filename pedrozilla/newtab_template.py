@@ -40,7 +40,7 @@ button{cursor:pointer}
 .tools{display:flex;gap:var(--space-1);align-items:center}
 .toolbtn{width:34px;height:34px;border:0;border-radius:var(--radius-sm);color:var(--text-muted);background:var(--glass);font-size:16px}
 .toolbtn:hover,.pill:hover{background:var(--surface-elevated);color:var(--text)}
-.avatar{width:34px;height:34px;border-radius:var(--radius-pill);border:2px solid var(--glass-border);background:transparent;display:grid;place-items:center;overflow:hidden;margin-left:var(--space-1)}
+.avatar{width:42px;height:42px;border-radius:var(--radius-pill);border:0;background:transparent;display:grid;place-items:center;overflow:hidden;margin-left:var(--space-1)}
 .avatar img{width:100%;height:100%;object-fit:contain;display:block}
 
 /* --- Contenido --------------------------------------------------------- */

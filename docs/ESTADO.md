@@ -20,7 +20,7 @@ Documento vivo con lo implementado y lo que falta para que Pedrozilla sea un nav
 
 ### Correcciones
 - Los **ajustes son comunes a todos los perfiles**: el tema, el acento y el resto de preferencias se guardan en la configuración raíz y se conservan al cambiar de perfil o reiniciar. Las escrituras releen el archivo para no pisar cambios de otra ventana.
-- El **logotipo oficial** sustituye la letra «P» en la barra lateral de ajustes/perfiles/tienda y en el avatar de la nueva pestaña.
+- El **logotipo oficial** sustituye la letra «P» en la barra lateral de ajustes/perfiles/tienda y en el avatar de la nueva pestaña, sin borde y algo más grande.
 
 ## Lo nuevo (1.2.0)
 
